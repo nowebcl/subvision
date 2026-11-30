@@ -1516,6 +1516,20 @@ export const DashboardView: React.FC = () => {
                   <span>Exportar</span>
                 </button>
 
+                {/* Direct Open Visor 3D Button - Always available even with 0 reports */}
+                {selectedCenter?.id && (
+                  <a
+                    href={`/visor.html?center=${selectedCenter.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Abrir Visor 3D del centro"
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl transition-all flex items-center gap-1.5 shrink-0 text-xs shadow-sm"
+                  >
+                    <Eye className="w-4 h-4 text-cyan-400" />
+                    <span>Abrir Visor 3D</span>
+                  </a>
+                )}
+
                 {/* Add New Button - Hidden for Cliente profile */}
                 {(!currentUser || (currentUser.role !== 'Cliente' && currentUser.email !== 'cliente@servirov.cl')) && (
                   <button
@@ -1533,8 +1547,19 @@ export const DashboardView: React.FC = () => {
             {/* ROV Reports Mobile Cards View */}
             <div className="block md:hidden space-y-4">
               {currentReports.length === 0 ? (
-                <div className="py-10 text-center text-slate-400 font-mono">
-                  No se encontraron informes coincidentes.
+                <div className="py-10 text-center text-slate-400 space-y-3">
+                  <p className="font-medium text-slate-500">Aún no hay informes registrados para este centro.</p>
+                  {selectedCenter?.id && (
+                    <a
+                      href={`/visor.html?center=${selectedCenter.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition-all"
+                    >
+                      <Eye className="w-4 h-4 text-cyan-400" />
+                      <span>Abrir Visor 3D</span>
+                    </a>
+                  )}
                 </div>
               ) : (
                 currentReports.map(report => (
@@ -1636,8 +1661,21 @@ export const DashboardView: React.FC = () => {
                 <tbody className="divide-y divide-slate-50">
                   {currentReports.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-10 text-center text-slate-400 font-mono">
-                        No se encontraron informes coincidentes.
+                      <td colSpan={10} className="py-10 text-center text-slate-400">
+                        <div className="flex flex-col items-center gap-3">
+                          <span className="font-medium text-slate-500">Aún no hay informes registrados para este centro.</span>
+                          {selectedCenter?.id && (
+                            <a
+                              href={`/visor.html?center=${selectedCenter.id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition-all"
+                            >
+                              <Eye className="w-4 h-4 text-cyan-400" />
+                              <span>Abrir Visor 3D</span>
+                            </a>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ) : (
