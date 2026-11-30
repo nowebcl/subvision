@@ -163,20 +163,6 @@ export const LoginView: React.FC = () => {
                   <span>Entrar</span>
                 )}
               </button>
-
-              {/* Go to Register View Link */}
-              <div className="text-center pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsRegistering(true);
-                    setError(null);
-                  }}
-                  className="text-cyan-400 hover:text-cyan-300 underline text-[11px] tracking-wide transition-colors"
-                >
-                  ¿No tienes cuenta? Registra tu Usuario y Centro
-                </button>
-              </div>
             </form>
           ) : (
             /* VIEW B: REGISTER NEW USER AND OPERATING CENTER FORM */
