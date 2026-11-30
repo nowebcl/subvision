@@ -13,6 +13,56 @@ import { AIChatbotWidget } from './components/shared/AIChatbotWidget';
 import { PhoneAlertModal } from './components/shared/PhoneAlertModal';
 import { EmailPreviewModal } from './components/shared/EmailPreviewModal';
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; errorMsg: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '' };
+  }
+
+  static getDerivedStateFromError(error: any) {
+    return { hasError: true, errorMsg: error?.message || 'Error de renderizado' };
+  }
+
+  componentDidCatch(error: any) {
+    console.error('[SUBVISION ErrorBoundary] Auto-recuperando estado local:', error);
+    try {
+      localStorage.removeItem('subvision_centers');
+      localStorage.removeItem('subvision_selected_center_id');
+      localStorage.removeItem('subvision_selected_cage_id');
+    } catch {}
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center font-sans">
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-md shadow-lg space-y-4">
+            <h2 className="text-base font-bold text-slate-800">Actualizando Caché de SUBVISION OS</h2>
+            <p className="text-xs text-slate-500">
+              Se detectó una versión anterior en la caché del navegador ({this.state.errorMsg}).
+            </p>
+            <button
+              onClick={() => {
+                try {
+                  localStorage.clear();
+                } catch {}
+                window.location.reload();
+              }}
+              className="w-full py-2.5 px-4 bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs rounded-xl cursor-pointer"
+            >
+              Recargar Plataforma Ahora
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const AppContent: React.FC = () => {
   const { currentUser, currentView } = useApp();
 
@@ -58,8 +108,10 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppContent />
-    </AppProvider>
+    <AppErrorBoundary>
+      <AppProvider>
+        <AppContent />
+      </AppProvider>
+    </AppErrorBoundary>
   );
 }

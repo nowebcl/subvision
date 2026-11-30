@@ -32,13 +32,11 @@ export const Header: React.FC = () => {
         {/* Branding Logo Image */}
         <div className="relative w-10 h-10 shrink-0 select-none">
           <img src="/LOGO_CIRCULAR.png" alt="SubVision Logo" className="w-full h-full object-contain" />
-          <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 border-2 border-white animate-pulse" />
         </div>
         
         <div className="hidden sm:block">
           <div className="flex items-center gap-1.5">
             <span className="text-slate-900 font-extrabold tracking-wide text-sm sm:text-lg">SUBVISION</span>
-            <span className="text-[9px] font-mono font-bold bg-cyan-100 text-cyan-700 px-1.5 py-0.5 rounded-full hidden sm:inline">OS v1.4</span>
           </div>
           <p className="text-[9px] sm:text-[10px] text-slate-400 font-mono tracking-widest uppercase">
             SERVIROV
@@ -61,25 +59,12 @@ export const Header: React.FC = () => {
             >
               {centers.map(center => (
                 <option key={center.id} value={center.id}>
-                  {center.name} ({center.location})
+                  {center.name}{center.location ? ` (${center.location})` : ''}
                 </option>
               ))}
             </select>
           </div>
           <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 pointer-events-none" />
-        </div>
-
-        {/* Telemetry Status Grid */}
-        <div className="hidden lg:flex items-center gap-4 border-l border-slate-100 pl-6">
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-            <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
-              <Activity className="w-3 h-3 text-slate-400" /> Sistema en Línea
-            </span>
-          </div>
         </div>
       </div>
 

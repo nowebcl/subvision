@@ -19,8 +19,16 @@ import {
   FileDown,
   Eye,
   Smartphone,
-  Mail
+  Mail,
+  Clock,
+  Check,
+  Pencil
 } from 'lucide-react';
+import {
+  downloadOfficialRovReportPdf,
+  downloadFindingsDateRangePdf
+} from '../services/pdfReportGenerator';
+import { getReportAgeInDays } from '../services/mcpContextTools';
 
 export const DashboardView: React.FC = () => {
   const { 
@@ -29,6 +37,9 @@ export const DashboardView: React.FC = () => {
     acknowledgeAlert, 
     rovReports, 
     addRovReport,
+    updateRovReport,
+    resolveRovReportFinding,
+    updateCenterTemplateConfig,
     currentUser,
     centers,
     deleteCenter,
@@ -61,6 +72,9 @@ export const DashboardView: React.FC = () => {
   }, [activeTab, canAccessCliente, canAccessAdmin, setActiveTab]);
 
   const isRealPilot = (u: any) => u.role !== 'Cliente' && u.role !== 'admin' && !u.role.toLowerCase().includes('supervisor') && u.email !== 'admin@servirov.cl' && u.email !== 'operador@servirov.cl';
+  const isUserInSelectedCenter = (u: any) => !u.centerId || !selectedCenter?.id || u.centerId === selectedCenter.id || (u.centerName && u.centerName.toLowerCase() === selectedCenter.name.toLowerCase());
+  const centerOperatives = usersList.filter(u => isRealPilot(u) && isUserInSelectedCenter(u));
+  const centerReports = rovReports.filter(r => !r.centroId || r.centroId === selectedCenter.id);
   const isRealPilotName = (name: string) => name && name !== 'Operador Subvision' && name !== 'Administrador General' && !name.toLowerCase().includes('admin') && !name.toLowerCase().includes('supervisor');
 
   const [isEmailPromptOpen, setIsEmailPromptOpen] = useState(false);
@@ -78,8 +92,10 @@ export const DashboardView: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const reportsPerPage = 5;
 
-  // New Report Modal Form States
+  // New / Edit Report Modal Form States
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingReportId, setEditingReportId] = useState<string | null>(null);
+  const [formFindings, setFormFindings] = useState<any[]>([]);
   const [formFecha, setFormFecha] = useState(new Date().toISOString().substring(0, 10));
   const [formNombre, setFormNombre] = useState('INFORME DIARIO');
   const [formJefe, setFormJefe] = useState('NN');
@@ -87,6 +103,12 @@ export const DashboardView: React.FC = () => {
   const [formEmpresa, setFormEmpresa] = useState('SERVIROV');
   const [formPuerto, setFormPuerto] = useState<'Abierto' | 'Cerrado'>('Abierto');
   const [formRedes, setFormRedes] = useState('RED LOBERA; REDES PECERAS;');
+  const [formHoraIngreso, setFormHoraIngreso] = useState('08:00');
+  const [formHoraSalida, setFormHoraSalida] = useState('18:00');
+  const [formJornada, setFormJornada] = useState<'AM' | 'PM' | 'Completa'>('Completa');
+  const [formNotaTurno, setFormNotaTurno] = useState('Operación regular sin cambio de turno');
+  const [formObservacionesFaena, setFormObservacionesFaena] = useState('');
+  const [dismissed3DayIds, setDismissed3DayIds] = useState<string[]>([]);
 
   const [hoveredOxygenPoint, setHoveredOxygenPoint] = useState<{ x: string; y: number } | null>(null);
 
@@ -104,8 +126,20 @@ export const DashboardView: React.FC = () => {
     if (window.confirm(`¿Está seguro que desea eliminar al operador/piloto "${name}" (${email})?`)) {
       deleteUser(email);
     }
-  };  // PDF Export single report function
-  const handleExportSinglePdf = (report: any) => {
+  };
+
+  // Real-time PDF Export single report function
+  const handleExportSinglePdf = async (report: any) => {
+    await downloadOfficialRovReportPdf(report, selectedCenter);
+  };
+
+  const handleExportTablePdf = async () => {
+    await downloadFindingsDateRangePdf(filteredReports, {
+      centerName: selectedCenter.name
+    });
+  };
+
+  const _legacyPrintFallback = (report: any) => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
 
@@ -434,7 +468,7 @@ export const DashboardView: React.FC = () => {
     printWindow.document.close();
   };
 
-  const handleExportTablePdf = () => {
+  const _legacyExportTablePrint = () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
 
@@ -824,9 +858,9 @@ export const DashboardView: React.FC = () => {
     });
 
     let pilotsHtml = '';
-    const pilots = usersList.filter(isRealPilot);
+    const pilots = centerOperatives;
     pilots.forEach(p => {
-      const pReports = rovReports.filter(r => r.piloto === p.name || r.userEmail === p.email).length;
+      const pReports = centerReports.filter(r => r.piloto === p.name || r.userEmail === p.email).length;
       pilotsHtml += `
         <div style="border: 1px solid #e2e8f0; padding: 10px; border-radius: 8px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
           <div>
@@ -950,23 +984,87 @@ export const DashboardView: React.FC = () => {
   const currentReports = filteredReports.slice(indexOfFirstReport, indexOfLastReport);
   const totalPages = Math.ceil(filteredReports.length / reportsPerPage) || 1;
 
+  const openCreateReportModal = () => {
+    setEditingReportId(null);
+    setFormFindings([]);
+    setFormFecha(new Date().toISOString().substring(0, 10));
+    setFormNombre('INFORME DIARIO');
+    setFormJefe(selectedCenter?.jefeCentro || 'Por asignar');
+    setFormPiloto(currentUser?.name || '');
+    setFormEmpresa(currentUser?.company || 'SERVIROV');
+    setFormPuerto('Abierto');
+    setFormRedes(selectedCenter?.isFreshwater ? 'RED PECERA;' : 'RED LOBERA; REDES PECERAS;');
+    setFormHoraIngreso('08:00');
+    setFormHoraSalida('18:00');
+    setFormJornada('Completa');
+    setFormNotaTurno('Operación regular sin cambio de turno');
+    setFormObservacionesFaena('');
+    setIsModalOpen(true);
+  };
+
+  const openEditReportModal = (report: any) => {
+    setEditingReportId(report.id);
+    setFormFindings(
+      Array.isArray(report.findings)
+        ? report.findings.map((f: any) => ({
+            ...f,
+            incluidoEnInforme: f.incluidoEnInforme !== false
+          }))
+        : []
+    );
+    setFormFecha(report.fecha || new Date().toISOString().substring(0, 10));
+    setFormNombre(report.nombre || 'INFORME DIARIO');
+    setFormJefe(report.jefeCentro || 'Por asignar');
+    setFormPiloto(report.piloto || currentUser?.name || '');
+    setFormEmpresa(report.empresa || 'SERVIROV');
+    setFormPuerto(report.puerto === 'Cerrado' ? 'Cerrado' : 'Abierto');
+    setFormRedes(report.faenaRealizada || report.redes || 'RED PECERA;');
+    setFormHoraIngreso(report.horaIngreso || '08:00');
+    setFormHoraSalida(report.horaSalida || '18:00');
+    setFormJornada(report.jornada || 'Completa');
+    setFormNotaTurno(report.notaTurnoEquipo || 'Operación regular sin cambio de turno');
+    setFormObservacionesFaena(report.observacionesFaena || '');
+    setIsModalOpen(true);
+  };
+
   const handleCreateReport = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formPiloto) return;
 
-    addRovReport({
+    const payload = {
       fecha: formFecha,
       nombre: formNombre,
       jefeCentro: formJefe,
       piloto: formPiloto,
       empresa: formEmpresa,
       puerto: formPuerto,
-      redes: formRedes
-    });
+      redes: formObservacionesFaena ? `${formRedes} (${formObservacionesFaena})` : formRedes,
+      horaIngreso: formHoraIngreso,
+      horaSalida: formHoraSalida,
+      jornada: formJornada,
+      faenaRealizada: formRedes,
+      notaTurnoEquipo: formNotaTurno,
+      observacionesFaena: formObservacionesFaena || formRedes
+    };
+
+    if (editingReportId) {
+      updateRovReport(editingReportId, {
+        ...payload,
+        findings: formFindings
+      });
+    } else {
+      addRovReport({
+        ...payload,
+        estadoHallazgo: 'pendiente'
+      });
+    }
 
     // Reset and close
+    setEditingReportId(null);
+    setFormFindings([]);
     setFormPiloto('');
     setFormJefe('NN');
+    setFormObservacionesFaena('');
     setIsModalOpen(false);
   };
 
@@ -1297,7 +1395,61 @@ export const DashboardView: React.FC = () => {
       {/* TAB 2: INFORMES INSPECCIÓN ROV */}
       {activeTab === 'rov' && (
         <div className="space-y-6">
-          
+          {/* RECORDATORIO AUTOMÁTICO AL 3ER DÍA PARA EL PILOTO ("¿Este hallazgo fue solucionado? Sí / No") */}
+          {(!currentUser || (currentUser.role !== 'Cliente' && currentUser.email !== 'cliente@servirov.cl')) && (() => {
+            const centerOverdue = filteredReports.filter(r => {
+              if (r.estadoHallazgo === 'solucionado') return false;
+              if (dismissed3DayIds.includes(r.id)) return false;
+              const age = getReportAgeInDays(r.fecha);
+              const text = `${r.nombre} ${r.redes}`.toLowerCase();
+              const hasAnomaly = r.puerto === 'Cerrado' || /rotura|fisura|desgarro|tensión|biofouling|alga|desgaste|cruce/.test(text);
+              return age >= 3 && hasAnomaly;
+            });
+            if (centerOverdue.length === 0) return null;
+            return (
+              <div className="bg-white border-l-4 border-amber-500 rounded-2xl p-4 shadow-premium border border-amber-100 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2 text-amber-700 font-bold text-xs uppercase tracking-wider">
+                    <Clock className="w-4 h-4 text-amber-500" />
+                    <span>Recordatorio de Seguimiento al 3er Día ({centerOverdue.length} hallazgo{centerOverdue.length === 1 ? '' : 's'} pendiente{centerOverdue.length === 1 ? '' : 's'} en {selectedCenter.name})</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">Control automático de cierre de hallazgos</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {centerOverdue.slice(0, 2).map(rem => (
+                    <div key={rem.id} className="bg-amber-50/50 border border-amber-200/70 rounded-xl p-3 flex items-center justify-between gap-3">
+                      <div>
+                        <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                          Abierto hace {getReportAgeInDays(rem.fecha)} días ({rem.fecha})
+                        </span>
+                        <div className="font-bold text-slate-800 text-xs mt-1">{rem.nombre}</div>
+                        <div className="text-[11px] text-slate-600 line-clamp-1">{rem.redes}</div>
+                        <div className="text-[10px] font-bold text-amber-800 mt-0.5">¿Este hallazgo fue solucionado?</div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => resolveRovReportFinding(rem.id, true)}
+                          className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] rounded-lg shadow-xs cursor-pointer flex items-center gap-1"
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>Sí</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDismissed3DayIds(prev => [...prev, rem.id])}
+                          className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 font-bold text-[10px] rounded-lg cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Main Table controls card */}
           <div className="bg-white rounded-2xl border border-slate-100 shadow-premium overflow-hidden">
             
@@ -1329,7 +1481,7 @@ export const DashboardView: React.FC = () => {
                   className="px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white text-xs cursor-pointer appearance-none pr-8 relative"
                 >
                   <option value="">Filtrar Piloto: Todos</option>
-                  {Array.from(new Set(rovReports.map(r => r.piloto))).filter(isRealPilotName).map(p => (
+                  {Array.from(new Set(centerReports.map(r => r.piloto))).filter(isRealPilotName).map(p => (
                     <option key={p} value={p}>{p}</option>
                   ))}
                 </select>
@@ -1367,7 +1519,7 @@ export const DashboardView: React.FC = () => {
                 {/* Add New Button - Hidden for Cliente profile */}
                 {(!currentUser || (currentUser.role !== 'Cliente' && currentUser.email !== 'cliente@servirov.cl')) && (
                   <button
-                    onClick={() => setIsModalOpen(true)}
+                    onClick={openCreateReportModal}
                     className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl shadow-lg shadow-cyan-500/10 hover:shadow-cyan-400/20 transition-all flex items-center gap-1 shrink-0"
                   >
                     <Plus className="w-4 h-4" />
@@ -1433,6 +1585,16 @@ export const DashboardView: React.FC = () => {
                         <Eye className="w-4 h-4" />
                         <span>Visor 3D</span>
                       </a>
+                      
+                      {(!currentUser || (currentUser.role !== 'Cliente' && currentUser.email !== 'cliente@servirov.cl')) && (
+                        <button
+                          onClick={() => openEditReportModal(report)}
+                          title="Editar informe y seleccionar hallazgos"
+                          className="p-2 rounded-xl bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition-all"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      )}
                       
                       <button
                         onClick={() => handleExportSinglePdf(report)}
@@ -1535,9 +1697,18 @@ export const DashboardView: React.FC = () => {
                           </a>
                         </td>
 
-                        {/* Row Actions Icon - Export PDF & Send Email */}
+                        {/* Row Actions Icon - Edit, Export PDF & Send Email */}
                         <td className="py-3.5 px-6 text-center">
-                          <div className="flex items-center justify-center gap-2">
+                          <div className="flex items-center justify-center gap-1.5">
+                            {(!currentUser || (currentUser.role !== 'Cliente' && currentUser.email !== 'cliente@servirov.cl')) && (
+                              <button
+                                onClick={() => openEditReportModal(report)}
+                                title="Editar informe y seleccionar hallazgos del PDF"
+                                className="p-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200/60 transition-all select-none cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               onClick={() => handleExportSinglePdf(report)}
                               title="Exportar informe a PDF"
@@ -1686,14 +1857,14 @@ export const DashboardView: React.FC = () => {
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                 <User className="w-5 h-5 text-emerald-600" />
-                <span>Equipo Operativo y Pilotos ROV SERVIROV ({usersList.filter(isRealPilot).length} Especialistas)</span>
+                <span>Equipo Operativo y Pilotos ROV — {selectedCenter.name} ({centerOperatives.length})</span>
               </h3>
-              <span className="text-xs text-slate-400 font-mono">Personal Certificado Submarino</span>
+              <span className="text-xs text-slate-400 font-mono">Personal Asignado al Centro</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {usersList.filter(isRealPilot).map(u => {
-                const pilotReportsCount = rovReports.filter(r => r.piloto === u.name || r.userEmail === u.email).length;
+              {centerOperatives.map(u => {
+                const pilotReportsCount = centerReports.filter(r => r.piloto === u.name || r.userEmail === u.email).length;
                 const isSuper = u.role === 'admin' || u.role.includes('Supervisor');
 
                 return (
@@ -1857,12 +2028,15 @@ export const DashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* NEW REPORT DRAWER/MODAL FORM */}
+      {/* NEW / EDIT REPORT DRAWER/MODAL FORM */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-2xl max-w-md w-full p-6 animate-fade-in relative">
+          <div className="bg-white rounded-2xl border border-slate-100 shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 animate-fade-in relative">
             <button 
-              onClick={() => setIsModalOpen(false)}
+              onClick={() => {
+                setIsModalOpen(false);
+                setEditingReportId(null);
+              }}
               className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:bg-slate-50 hover:text-slate-800 transition-colors"
             >
               <X className="w-4 h-4" />
@@ -1870,7 +2044,7 @@ export const DashboardView: React.FC = () => {
 
             <h3 className="text-base font-bold text-slate-800 mb-4 border-b border-slate-50 pb-2.5 flex items-center gap-1.5">
               <FileText className="w-5 h-5 text-cyan-600" />
-              Nuevo Informe Inspección ROV
+              {editingReportId ? 'Editar Informe ROV' : 'Nuevo Informe Inspección ROV'}
             </h3>
 
             <form onSubmit={handleCreateReport} className="space-y-4 text-left">
@@ -1896,6 +2070,7 @@ export const DashboardView: React.FC = () => {
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white transition-all text-xs cursor-pointer"
                 >
                   <option value="INFORME DIARIO">INFORME DIARIO</option>
+                  <option value="INSPECCIÓN DE INTEGRIDAD MÓDULOS">INSPECCIÓN DE INTEGRIDAD MÓDULOS</option>
                   <option value="MORTALIDAD INSPECCIÓN">MORTALIDAD INSPECCIÓN</option>
                   <option value="INSPECCIÓN ANCLAJES">INSPECCIÓN ANCLAJES</option>
                   <option value="LIMPIEZA DE MALLA">LIMPIEZA DE MALLA</option>
@@ -1961,24 +2136,156 @@ export const DashboardView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Redes */}
+              {/* Redes / Faena */}
               <div className="space-y-1">
-                <label className="text-slate-500 font-semibold block uppercase text-[9px]">Redes Involucradas</label>
+                <label className="text-slate-500 font-semibold block uppercase text-[9px]">Faena Realizada / Redes Involucradas</label>
                 <input
                   type="text"
                   required
                   value={formRedes}
                   onChange={(e) => setFormRedes(e.target.value)}
-                  placeholder="Ej. RED LOBERA; REDES PECERAS;"
+                  placeholder="Ej. Inspección red pecera módulo 200; red lobera módulo 200"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white transition-all text-xs"
                 />
               </div>
+
+              {/* Horario Ingreso / Salida / Jornada (Estándar Operaciones / Nelson Barriga) */}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="text-slate-500 font-semibold block uppercase text-[9px]">Hora Ingreso</label>
+                  <input
+                    type="time"
+                    value={formHoraIngreso}
+                    onChange={(e) => setFormHoraIngreso(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-slate-500 font-semibold block uppercase text-[9px]">Hora Salida</label>
+                  <input
+                    type="time"
+                    value={formHoraSalida}
+                    onChange={(e) => setFormHoraSalida(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-slate-500 font-semibold block uppercase text-[9px]">Jornada</label>
+                  <select
+                    value={formJornada}
+                    onChange={(e: any) => setFormJornada(e.target.value)}
+                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white text-xs cursor-pointer"
+                  >
+                    <option value="Completa">Completa</option>
+                    <option value="AM">Jornada AM</option>
+                    <option value="PM">Jornada PM</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Nota Turno / Equipo ROV */}
+              <div className="space-y-1">
+                <label className="text-slate-500 font-semibold block uppercase text-[9px]">Nota Turno / Equipo ROV</label>
+                <input
+                  type="text"
+                  value={formNotaTurno}
+                  onChange={(e) => setFormNotaTurno(e.target.value)}
+                  placeholder="Ej. El día de hoy se realiza cambio de turno / equipo ROV"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white transition-all text-xs"
+                />
+              </div>
+
+              {/* Observaciones Detalladas de la Faena */}
+              <div className="space-y-1">
+                <label className="text-slate-500 font-semibold block uppercase text-[9px]">Observaciones Detalladas de la Faena</label>
+                <textarea
+                  rows={2}
+                  value={formObservacionesFaena}
+                  onChange={(e) => setFormObservacionesFaena(e.target.value)}
+                  placeholder="Ej. Se inspeccionó lateral costa 206, 8, 10, 12 y 14; se observó buen lavado de 1 a 20m sin rotura..."
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white transition-all text-xs resize-none"
+                />
+              </div>
+
+              {/* Selección de Reportes / Hallazgos incluidos en este Informe (PDF) */}
+              {editingReportId && (
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <label className="text-slate-600 font-bold uppercase text-[9px]">
+                      Reportes / Hallazgos incluidos en el PDF ({formFindings.filter(f => f.incluidoEnInforme !== false).length} / {formFindings.length})
+                    </label>
+                    {formFindings.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allChecked = formFindings.every(f => f.incluidoEnInforme !== false);
+                          setFormFindings(prev => prev.map(f => ({ ...f, incluidoEnInforme: !allChecked })));
+                        }}
+                        className="text-[10px] font-bold text-cyan-600 hover:text-cyan-700"
+                      >
+                        {formFindings.every(f => f.incluidoEnInforme !== false) ? 'Desmarcar todos' : 'Marcar todos'}
+                      </button>
+                    )}
+                  </div>
+
+                  {formFindings.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-400">
+                      Este informe aún no tiene hallazgos registrados desde el Visor 3D.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                      {formFindings.map((f, idx) => {
+                        const checked = f.incluidoEnInforme !== false;
+                        return (
+                          <label
+                            key={f.id || idx}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                              checked
+                                ? 'bg-cyan-50/50 border-cyan-200/70 text-slate-800'
+                                : 'bg-slate-50 border-slate-100 text-slate-400 opacity-70'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setFormFindings(prev =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, incluidoEnInforme: !checked } : item
+                                  )
+                                );
+                              }}
+                              className="mt-0.5 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[11px] truncate">
+                                  Jaula {String(f.jaula || '').replace(/jaula/i, '').trim()} · {f.seccion || 'Sección'}
+                                </span>
+                                <span className="text-[9px] font-mono text-slate-500 shrink-0">
+                                  {f.profundidad || '-'}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {f.clasificacion ? `${f.clasificacion}: ` : ''}{f.observacion || 'Sin descripción'}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Buttons */}
               <div className="pt-4 flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setEditingReportId(null);
+                  }}
                   className="flex-1 py-2.5 border border-slate-100 text-slate-500 hover:bg-slate-50 font-bold rounded-xl transition-all text-center"
                 >
                   Cancelar
@@ -1987,7 +2294,7 @@ export const DashboardView: React.FC = () => {
                   type="submit"
                   className="flex-1 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl shadow-lg shadow-cyan-500/10 hover:shadow-cyan-400/20 transition-all text-center"
                 >
-                  Crear Informe
+                  {editingReportId ? 'Guardar Cambios' : 'Crear Informe'}
                 </button>
               </div>
 
@@ -2005,10 +2312,10 @@ export const DashboardView: React.FC = () => {
               <div>
                 <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
                   <Building2 className="w-5 h-5 text-cyan-600" />
-                  <span>Gestión de Centros Activos</span>
+                  <span>Gestión de Centros, Plantillas Estructurales (2xN / 1xN) y WhatsApp Jefe Centro</span>
                 </h2>
                 <p className="text-[10px] text-slate-400 mt-0.5">
-                  Listado completo de centros operativos registrados en la base de datos local
+                  Configure el formato de módulos (Chocolate 2x7/2x8/2x10 o Tren 1x8), tipo de agua (Marítimo vs Agua Dulce) y el WhatsApp del Jefe de Centro
                 </p>
               </div>
 
@@ -2017,17 +2324,59 @@ export const DashboardView: React.FC = () => {
                   <thead>
                     <tr className="border-b border-slate-100 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       <th className="pb-3">Nombre</th>
-                      <th className="pb-3">Ubicación</th>
-                      <th className="pb-3 text-center">Módulos</th>
+                      <th className="pb-3">Formato Módulos</th>
+                      <th className="pb-3">Ambiente</th>
+                      <th className="pb-3">WhatsApp Jefe Centro</th>
                       <th className="pb-3 text-right">Acción</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-600">
                     {centers.map(c => (
                       <tr key={c.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="py-3 font-semibold text-slate-800">{c.name}</td>
-                        <td className="py-3">{c.location}</td>
-                        <td className="py-3 text-center">{c.cages.length}</td>
+                        <td className="py-3 pr-2">
+                          <div className="font-semibold text-slate-800">{c.name}</div>
+                          <div className="text-[10px] text-slate-400">{c.location}</div>
+                        </td>
+                        <td className="py-3 pr-2">
+                          <select
+                            value={c.gridFormat || '2x7 Chocolate'}
+                            onChange={(e: any) =>
+                              updateCenterTemplateConfig(c.id, { gridFormat: e.target.value })
+                            }
+                            className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[10px] font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <option value="2x7 Chocolate">2x7 Chocolate (14 jaulas)</option>
+                            <option value="2x8 Chocolate">2x8 Chocolate (16 jaulas)</option>
+                            <option value="2x10 Chocolate">2x10 Chocolate (20 jaulas)</option>
+                            <option value="1x8 Tren">1x8 Tren (8 jaulas)</option>
+                          </select>
+                        </td>
+                        <td className="py-3 pr-2">
+                          <select
+                            value={c.isFreshwater ? 'fresh' : 'marine'}
+                            onChange={(e) =>
+                              updateCenterTemplateConfig(c.id, {
+                                isFreshwater: e.target.value === 'fresh',
+                                cageDimensions: e.target.value === 'fresh' ? '15x15m' : '30x30m'
+                              })
+                            }
+                            className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[10px] font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <option value="marine">Mar (Pecera + Lobera)</option>
+                            <option value="fresh">Agua Dulce (Solo Pecera)</option>
+                          </select>
+                        </td>
+                        <td className="py-3 pr-2">
+                          <input
+                            type="text"
+                            value={c.whatsappRecipient || ''}
+                            onChange={(e) =>
+                              updateCenterTemplateConfig(c.id, { whatsappRecipient: e.target.value })
+                            }
+                            placeholder="+56 9 XXXXXXXX"
+                            className="w-36 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[10px] text-slate-700"
+                          />
+                        </td>
                         <td className="py-3 text-right">
                           <button
                             onClick={() => handleDeleteCenter(c.id, c.name)}
@@ -2041,7 +2390,7 @@ export const DashboardView: React.FC = () => {
                     ))}
                     {centers.length === 0 && (
                       <tr>
-                        <td colSpan={4} className="py-6 text-center text-slate-400">
+                        <td colSpan={5} className="py-6 text-center text-slate-400">
                           No hay centros activos registrados
                         </td>
                       </tr>
@@ -2074,7 +2423,7 @@ export const DashboardView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-600">
-                    {usersList.map(u => (
+                    {usersList.filter(isUserInSelectedCenter).map(u => (
                       <tr key={u.email} className="hover:bg-slate-50/50 transition-colors">
                         <td className="py-3 font-semibold text-slate-800">{u.name}</td>
                         <td className="py-3">{u.email}</td>
@@ -2138,7 +2487,7 @@ export const DashboardView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-600">
-                    {rovReports.map(r => {
+                    {centerReports.map(r => {
                       const centerName = centers.find(c => c.id === r.centroId)?.name || r.centroId || 'Centro Eliminado';
                       return (
                         <tr key={r.id} className="hover:bg-slate-50/50 transition-colors">
@@ -2182,34 +2531,24 @@ export const DashboardView: React.FC = () => {
               <div>
                 <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-cyan-600" />
-                  <span>Configuración de Inteligencia Artificial (DeepSeek)</span>
+                  <span>Configuración de Agente IA (Google Gemini 2.5 Flash / MCP)</span>
                 </h2>
                 <p className="text-[10px] text-slate-400 mt-0.5">
-                  Establece los parámetros del motor predictivo y chatbot inteligente
+                  Motor de IA con contexto MCP en tiempo real y Guardrails estrictos de dominio (hallazgos, informes y uso de SUBVISION)
                 </p>
               </div>
 
               <div className="space-y-4">
-                <div className="space-y-1">
-                  <label className="text-slate-500 font-semibold block uppercase text-[9px]">DeepSeek API Key</label>
-                  <input
-                    type="password"
-                    value={aiSettings.apiKey}
-                    onChange={(e) => setAiSettings(prev => ({ ...prev, apiKey: e.target.value }))}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white transition-all text-xs"
-                    placeholder="Ingrese clave de API"
-                  />
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="text-slate-500 font-semibold block uppercase text-[9px]">Modelo de Lenguaje</label>
+                    <label className="text-slate-500 font-semibold block uppercase text-[9px]">Modelo de Lenguaje (MCP)</label>
                     <select
                       value={aiSettings.model}
                       onChange={(e) => setAiSettings(prev => ({ ...prev, model: e.target.value }))}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white transition-all text-xs cursor-pointer"
                     >
-                      <option value="deepseek-chat">DeepSeek-V3 (Chat)</option>
+                      <option value="gemini-2.5-flash">Google Gemini 2.5 Flash (Capa Gratuita / MCP)</option>
+                      <option value="deepseek-chat">DeepSeek-V3 (Respaldo Chat)</option>
                       <option value="deepseek-reasoner">DeepSeek-R1 (Razonamiento)</option>
                     </select>
                   </div>
@@ -2236,9 +2575,10 @@ export const DashboardView: React.FC = () => {
                 <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
                   <Waves className="w-5 h-5 text-cyan-600" />
                   <span>Notificaciones de Alertas (WhatsApp API)</span>
+                  <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-amber-100 text-amber-700 border border-amber-200">Pronto</span>
                 </h2>
                 <p className="text-[10px] text-slate-400 mt-0.5">
-                  Ajusta los destinatarios y el estado del despachador de mensajería
+                  Automatización de WhatsApp en desarrollo — estará disponible próximamente
                 </p>
               </div>
 

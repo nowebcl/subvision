@@ -4,7 +4,6 @@ import {
   LayoutDashboard, 
   Anchor, 
   LogOut,
-  MessageSquareCode,
   Shield,
   AlertTriangle,
   Building2
@@ -34,11 +33,10 @@ export const Sidebar: React.FC = () => {
     menuItems.push({ id: 'client-portal', name: 'Pilotos y Centros', icon: Building2, badge: 0 });
   }
 
-  menuItems.push({ id: 'installations', name: 'Módulos', icon: Anchor, badge: 0 });
+  menuItems.push({ id: 'installations', name: 'Estructuras', icon: Anchor, badge: 0 });
 
   menuItems.push(
-    { id: 'findings', name: 'Hallazgos', icon: AlertTriangle, badge: 0 },
-    { id: 'multimodal', name: 'Agente IA Servirov', icon: MessageSquareCode, badge: 0 }
+    { id: 'findings', name: 'Hallazgos', icon: AlertTriangle, badge: 0 }
   );
 
   if (isAdmin) {

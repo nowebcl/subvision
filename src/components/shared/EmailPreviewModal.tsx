@@ -1,9 +1,24 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { 
-  X, Eye, Check, Paperclip, 
-  Trash2, ChevronLeft, Send, FileText, Plus, AlertCircle, FileCheck
+import type { ROVReport } from '../../context/AppContext';
+import {
+  X,
+  Eye,
+  Check,
+  Paperclip,
+  Trash2,
+  ChevronLeft,
+  Send,
+  Plus,
+  AlertCircle,
+  FileDown,
+  Loader2
 } from 'lucide-react';
+import {
+  generateOfficialRovReportPdf,
+  resolveReportFindings,
+  type GeneratedPdfResult
+} from '../../services/pdfReportGenerator';
 
 interface CustomAttachment {
   id: string;
@@ -14,7 +29,15 @@ interface CustomAttachment {
 }
 
 export const EmailPreviewModal: React.FC = () => {
-  const { isEmailModalOpen, setIsEmailModalOpen, emailModalData } = useApp();
+  const {
+    isEmailModalOpen,
+    setIsEmailModalOpen,
+    emailModalData,
+    selectedCenter,
+    centers,
+    logActivity
+  } = useApp();
+
   const [customRecipient, setCustomRecipient] = useState('');
   const [customSubject, setCustomSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
@@ -23,34 +46,62 @@ export const EmailPreviewModal: React.FC = () => {
   const [sentSuccess, setSentSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Attachments State
+  // Real-time Dynamic PDF Generator State
   const [includeOfficialPdf, setIncludeOfficialPdf] = useState(true);
+  const [generatedPdf, setGeneratedPdf] = useState<GeneratedPdfResult | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [customAttachments, setCustomAttachments] = useState<CustomAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const activeCenter = React.useMemo(() => {
+    if (!emailModalData) return selectedCenter;
+    return (
+      centers.find(c => c.id === emailModalData.centroId) ||
+      selectedCenter
+    );
+  }, [emailModalData, centers, selectedCenter]);
+
   useEffect(() => {
-    if (emailModalData) {
+    if (emailModalData && isEmailModalOpen) {
       const defaultTo = emailModalData.recipientEmail || 'gerencia@servirov.cl';
       setCustomRecipient(defaultTo);
-      
-      const centerName = emailModalData.nombre || 'Pilpilehue';
+
+      const centerName = activeCenter?.name || emailModalData.nombre || 'Centro Pilpilehue';
       const reportDate = emailModalData.fecha || new Date().toISOString().split('T')[0];
-      setCustomSubject(`[INFORME OFICIAL] Inspección ROV y Mortalidad - ${centerName} (${reportDate})`);
+      const horaIngreso = emailModalData.horaIngreso || '08:00';
+      const horaSalida = emailModalData.horaSalida || '18:00';
+      const jornada = emailModalData.jornada || 'Completa';
+      const faena = emailModalData.faenaRealizada || emailModalData.redes || 'Inspección ROV de redes y fondeos';
+      const notaTurno = emailModalData.notaTurnoEquipo || 'Operación regular ROV sin cambio de turno';
+      const observaciones = emailModalData.observacionesFaena || emailModalData.redes || 'Inspección ejecutada conforme a protocolo operativo.';
 
-      const bodyText = `Estimados Gerencia de Operaciones y Equipo Técnico,
+      setCustomSubject(
+        `[INFORME OFICIAL ROV] ${centerName} — ${emailModalData.nombre} (${reportDate})`
+      );
 
-Adjuntamos el Informe Oficial de Inspección Submarina ROV y Mortalidad del centro de cultivo ${centerName}.
+      // Cuerpo del correo estructurado con el estándar exigido por Operaciones (Audio 2 - Ejemplo Nelson Barriga)
+      const bodyText = `Estimados Gerencia de Operaciones y Jefatura de Centro,
 
-El documento adjunto contiene el estado estructural de los módulos, integridad de costuras, biomasa y control de biofouling.
+Adjuntamos el Informe Oficial de Inspección Submarina ROV correspondiente al centro de cultivo ${centerName}.
 
+=== FICHA DE FAENA DIARIA ROV ===
+• Centro: ${centerName} (${activeCenter?.location || 'Región de Los Lagos'})
+• Fecha: ${reportDate}
+• Hora de Ingreso: ${horaIngreso} hrs | Hora de Salida: ${horaSalida} hrs (Jornada ${jornada})
+• Faena Realizada: ${faena}
+• Nota / Turno / Equipo ROV: ${notaTurno}
 • Piloto ROV: ${emailModalData.piloto || 'Operador Especialista'}
-• Jefe de Centro: ${emailModalData.jefeCentro || 'Supervisor Faenas'}
-• Empresa: ${emailModalData.empresa || 'SERVIROV Soluciones Submarinas'}
-• Puerto / Base: ${emailModalData.puerto || 'Puerto Montt'}
+• Jefe de Centro: ${emailModalData.jefeCentro || activeCenter?.jefeCentro || 'Supervisor Faenas'}
+• Condición de Puerto: ${emailModalData.puerto || 'Abierto'}
+
+=== OBSERVACIONES TÉCNICAS DE LA JORNADA ===
+${observaciones}
+
+El documento PDF oficial compilado en tiempo real se adjunta a este correo con el detalle de puntos, profundidades y registro fotográfico ROV.
 
 Atentamente,
 División de Operaciones Submarinas
-SERVIROV Soluciones Submarinas
+SERVIROV Soluciones Submarinas • SUBVISION OS
 notificaciones@subvision.servirov.cl`;
 
       setEmailBody(bodyText);
@@ -58,14 +109,37 @@ notificaciones@subvision.servirov.cl`;
       setCustomAttachments([]);
       setErrorMessage(null);
       setSentSuccess(false);
+
+      // Compilar el PDF real dinámicamente al abrir el modal
+      let cancelled = false;
+      setIsGeneratingPdf(true);
+      generateOfficialRovReportPdf(emailModalData as ROVReport, activeCenter)
+        .then(res => {
+          if (!cancelled) {
+            setGeneratedPdf(res);
+            setIsGeneratingPdf(false);
+          }
+        })
+        .catch(err => {
+          console.error('[EmailPreviewModal] Error compilando PDF en tiempo real:', err);
+          if (!cancelled) {
+            setIsGeneratingPdf(false);
+          }
+        });
+
+      return () => {
+        cancelled = true;
+      };
     }
-  }, [emailModalData]);
+  }, [emailModalData, isEmailModalOpen, activeCenter]);
 
   if (!isEmailModalOpen || !emailModalData) return null;
 
-  const centerName = emailModalData.nombre || 'Pilpilehue';
+  const centerName = activeCenter?.name || emailModalData.nombre || 'Pilpilehue';
   const reportDate = emailModalData.fecha || new Date().toISOString().split('T')[0];
-  const pdfFilename = `INFORME_INSPECCION_${centerName.toUpperCase().replace(/\s+/g, '_')}_${reportDate.replace(/-/g, '_')}.pdf`;
+  const pdfFilename =
+    generatedPdf?.filename ||
+    `INFORME_ROV_${centerName.toUpperCase().replace(/\s+/g, '_')}_${reportDate.replace(/-/g, '_')}.pdf`;
 
   const handleClose = () => {
     setIsEmailModalOpen(false);
@@ -75,13 +149,23 @@ notificaciones@subvision.servirov.cl`;
     setErrorMessage(null);
   };
 
-  // Trigger file browser for additional attachments (PDF, images, docs)
+  const handleDownloadRealPdf = () => {
+    if (!generatedPdf) return;
+    const url = URL.createObjectURL(generatedPdf.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = generatedPdf.filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
   const handleAddFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      // 15 MB file size limit
+    Array.from(files).forEach(file => {
       if (file.size > 15 * 1024 * 1024) {
         alert(`El archivo "${file.name}" supera el tamaño máximo permitido de 15 MB.`);
         return;
@@ -91,9 +175,10 @@ notificaciones@subvision.servirov.cl`;
       reader.onload = () => {
         const result = reader.result as string;
         const cleanBase64 = result.includes(',') ? result.split(',')[1] : result;
-        const sizeStr = file.size > 1024 * 1024
-          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-          : `${Math.round(file.size / 1024)} KB`;
+        const sizeStr =
+          file.size > 1024 * 1024
+            ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+            : `${Math.round(file.size / 1024)} KB`;
 
         setCustomAttachments(prev => [
           ...prev,
@@ -116,65 +201,34 @@ notificaciones@subvision.servirov.cl`;
     setCustomAttachments(prev => prev.filter(att => att.id !== id));
   };
 
-  // Fetch official prebuilt PDF from public directory as Base64
-  const fetchReportPdfBase64 = async (): Promise<string | null> => {
-    try {
-      const response = await fetch('/informe_subvision.pdf');
-      if (!response.ok) return null;
-      const blob = await response.blob();
-      return new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const res = reader.result as string;
-          const clean = res.includes(',') ? res.split(',')[1] : res;
-          resolve(clean);
-        };
-        reader.readAsDataURL(blob);
-      });
-    } catch (err) {
-      console.warn('No se pudo cargar el PDF base desde /informe_subvision.pdf:', err);
-      return null;
-    }
-  };
+  const reportFindings = resolveReportFindings(emailModalData as ROVReport);
 
   const handleSend = async () => {
     const trimmedRecipient = customRecipient.trim();
     if (!trimmedRecipient || !trimmedRecipient.includes('@')) {
-      alert('Por favor ingrese una dirección de correo de destino válida en el campo "Para:".');
+      setErrorMessage('Por favor ingrese una dirección de correo válida en el campo "Para:".');
       return;
     }
 
     setIsSending(true);
     setErrorMessage(null);
 
-    const reportFindings = emailModalData.findings || [
-      {
-        id: 'f-fallback',
-        jaula: '103',
-        seccion: 'Fondo',
-        clasificacion: 'Rotura de Red',
-        observacion: emailModalData.redes || emailModalData.nombre,
-        fotoUrl: '/report_pecera409.jpg',
-        profundidad: '20 metros'
-      }
-    ];
-
     try {
-      // 1. Prepare attachments
       const finalAttachments: Array<{ filename: string; content: string }> = [];
 
-      // Official report PDF
+      // 1. Generar o utilizar el PDF real compilado dinámicamente en tiempo real
       if (includeOfficialPdf) {
-        const officialBase64 = await fetchReportPdfBase64();
-        if (officialBase64) {
-          finalAttachments.push({
-            filename: pdfFilename,
-            content: officialBase64
-          });
-        }
+        const compiled =
+          generatedPdf ||
+          (await generateOfficialRovReportPdf(emailModalData as ROVReport, activeCenter));
+        setGeneratedPdf(compiled);
+        finalAttachments.push({
+          filename: compiled.filename,
+          content: compiled.base64
+        });
       }
 
-      // Additional custom files
+      // 2. Archivos personalizados adicionales
       customAttachments.forEach(att => {
         finalAttachments.push({
           filename: att.filename,
@@ -182,61 +236,68 @@ notificaciones@subvision.servirov.cl`;
         });
       });
 
-      // 2. Build Executive HTML template
+      const horaIngreso = emailModalData.horaIngreso || '08:00';
+      const horaSalida = emailModalData.horaSalida || '18:00';
+      const jornada = emailModalData.jornada || 'Completa';
+      const faena = emailModalData.faenaRealizada || emailModalData.redes;
+      const notaTurno = emailModalData.notaTurnoEquipo || 'Operación regular ROV';
+
+      // 3. Plantilla HTML Ejecutiva con campos reales de faena
       const emailHtml = `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 650px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">
           
-          <!-- Header -->
           <div style="background: #081124; padding: 24px; border-bottom: 3px solid #06b6d4;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <div>
-                <h1 style="color: #ffffff; margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">SUBVISION <span style="color: #06b6d4;">•</span> SERVIROV</h1>
-                <p style="color: #22d3ee; margin: 4px 0 0 0; font-size: 11px; text-transform: uppercase; font-family: monospace; letter-spacing: 0.5px;">Sistema Oficial de Telemetría e Inspección Submarina</p>
-              </div>
+            <div>
+              <h1 style="color: #ffffff; margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">SUBVISION <span style="color: #06b6d4;">•</span> SERVIROV</h1>
+              <p style="color: #22d3ee; margin: 4px 0 0 0; font-size: 11px; text-transform: uppercase; font-family: monospace; letter-spacing: 0.5px;">Sistema Oficial de Telemetría e Inspección Submarina ROV</p>
             </div>
           </div>
 
-          <!-- Body Content -->
           <div style="padding: 24px;">
             <div style="background: #f8fafc; border-left: 4px solid #0284c7; padding: 16px; border-radius: 8px; font-size: 13px; color: #334155; line-height: 1.6; white-space: pre-wrap; margin-bottom: 24px;">
 ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
             </div>
 
-            <!-- Parameters Grid Table -->
             <div style="margin-bottom: 24px;">
-              <h3 style="margin: 0 0 12px 0; color: #0f172a; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700;">Detalles de la Inspección</h3>
+              <h3 style="margin: 0 0 12px 0; color: #0f172a; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700;">Ficha Operativa de Faena ROV</h3>
               <table style="width: 100%; border-collapse: collapse; font-size: 12px; background: #f8fafc; border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0;">
                 <tr style="border-bottom: 1px solid #e2e8f0;">
-                  <td style="padding: 10px 14px; color: #64748b; font-weight: 600; width: 35%;">Centro / Módulo:</td>
-                  <td style="padding: 10px 14px; color: #0f172a; font-weight: bold;">${centerName}</td>
+                  <td style="padding: 9px 14px; color: #64748b; font-weight: 600; width: 35%;">Centro de Cultivo:</td>
+                  <td style="padding: 9px 14px; color: #0f172a; font-weight: bold;">${centerName}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #e2e8f0; background: #ffffff;">
-                  <td style="padding: 10px 14px; color: #64748b; font-weight: 600;">Fecha de Inspección:</td>
-                  <td style="padding: 10px 14px; color: #0f172a;">${reportDate}</td>
+                  <td style="padding: 9px 14px; color: #64748b; font-weight: 600;">Fecha y Horario:</td>
+                  <td style="padding: 9px 14px; color: #0f172a;">${reportDate} • Ingreso: ${horaIngreso} hrs / Salida: ${horaSalida} hrs (Jornada ${jornada})</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #e2e8f0;">
-                  <td style="padding: 10px 14px; color: #64748b; font-weight: 600;">Piloto ROV:</td>
-                  <td style="padding: 10px 14px; color: #0f172a;">${emailModalData.piloto || 'Operador Especialista'}</td>
+                  <td style="padding: 9px 14px; color: #64748b; font-weight: 600;">Faena Realizada:</td>
+                  <td style="padding: 9px 14px; color: #0f172a;">${faena}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #e2e8f0; background: #ffffff;">
-                  <td style="padding: 10px 14px; color: #64748b; font-weight: 600;">Jefe de Centro:</td>
-                  <td style="padding: 10px 14px; color: #0f172a;">${emailModalData.jefeCentro || 'Supervisor Faenas'}</td>
+                  <td style="padding: 9px 14px; color: #64748b; font-weight: 600;">Nota Turno / Equipo ROV:</td>
+                  <td style="padding: 9px 14px; color: #0f172a;">${notaTurno}</td>
                 </tr>
-                <tr>
-                  <td style="padding: 10px 14px; color: #64748b; font-weight: 600;">Condición de Puerto:</td>
-                  <td style="padding: 10px 14px; color: #0284c7; font-weight: 600;">${emailModalData.puerto || 'Puerto Montt'}</td>
+                <tr style="border-bottom: 1px solid #e2e8f0;">
+                  <td style="padding: 9px 14px; color: #64748b; font-weight: 600;">Piloto ROV / Jefe Centro:</td>
+                  <td style="padding: 9px 14px; color: #0f172a;">${emailModalData.piloto || 'Piloto ROV'} / ${emailModalData.jefeCentro || 'Jefe de Centro'}</td>
+                </tr>
+                <tr style="background: #ffffff;">
+                  <td style="padding: 9px 14px; color: #64748b; font-weight: 600;">Condición de Puerto:</td>
+                  <td style="padding: 9px 14px; color: #0284c7; font-weight: 600;">${emailModalData.puerto || 'Abierto'}</td>
                 </tr>
               </table>
             </div>
 
-            <!-- Findings summary -->
             <div style="margin-bottom: 24px;">
               <h3 style="margin: 0 0 12px 0; color: #0f172a; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700;">Hallazgos Técnicos Registrados (${reportFindings.length})</h3>
-              ${reportFindings.map(f => {
-                const isRotura = (f.clasificacion || '').toLowerCase().includes('rotura');
-                const badgeBg = isRotura ? '#fee2e2' : '#fef3c7';
-                const badgeColor = isRotura ? '#dc2626' : '#d97706';
-                return `
+              ${reportFindings
+                .map(f => {
+                  const isRotura = /rotura|fisura|desgarro|cruce|sobretensi/i.test(
+                    `${f.clasificacion} ${f.observacion}`
+                  );
+                  const badgeBg = isRotura ? '#fee2e2' : '#e0f2fe';
+                  const badgeColor = isRotura ? '#dc2626' : '#0369a1';
+                  return `
                   <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin-bottom: 8px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                       <strong style="color: #0f172a; font-size: 12px;">Jaula ${String(f.jaula).replace('Jaula ', '')} • ${f.seccion || 'Estructura'} (${f.profundidad || 'Cota'})</strong>
@@ -245,24 +306,26 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                     <div style="font-size: 11px; color: #475569; line-height: 1.4;">${f.observacion || 'Sin observaciones registradas.'}</div>
                   </div>
                 `;
-              }).join('')}
+                })
+                .join('')}
             </div>
 
-            <!-- Attachments List Manifest -->
-            ${finalAttachments.length > 0 ? `
+            ${
+              finalAttachments.length > 0
+                ? `
               <div style="margin-top: 20px; padding: 14px 16px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px;">
                 <span style="font-size: 11px; font-weight: bold; color: #166534; text-transform: uppercase; letter-spacing: 0.5px; display: block; margin-bottom: 8px;">
-                  Archivos Adjuntos Incluidos (${finalAttachments.length}):
+                  Archivos Adjuntos Reales Compilados (${finalAttachments.length}):
                 </span>
                 <ul style="margin: 0; padding-left: 20px; font-size: 12px; color: #15803d; line-height: 1.5;">
                   ${finalAttachments.map(a => `<li><strong>${a.filename}</strong></li>`).join('')}
                 </ul>
               </div>
-            ` : ''}
-
+            `
+                : ''
+            }
           </div>
 
-          <!-- Footer -->
           <div style="background: #f8fafc; padding: 16px 24px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0;">
             Despachado automáticamente desde la plataforma oficial <strong>SUBVISION</strong> • SERVIROV Soluciones Submarinas.<br />
             Remitente verificado: <a href="mailto:notificaciones@subvision.servirov.cl" style="color: #0284c7; text-decoration: none;">notificaciones@subvision.servirov.cl</a>
@@ -270,7 +333,6 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
         </div>
       `;
 
-      // 3. Dispatch to API
       const response = await fetch('/api/send-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -281,7 +343,7 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
           text: emailBody,
           fromName: 'SUBVISION - SERVIROV',
           attachments: finalAttachments
-        }),
+        })
       });
 
       const resData = await response.json();
@@ -290,38 +352,26 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
         throw new Error(resData.error || 'Error al despachar el correo electrónico');
       }
 
+      logActivity('Despacho de Informe Oficial por Correo', `${pdfFilename} -> ${trimmedRecipient}`);
       setIsSending(false);
       setSentSuccess(true);
-      
+
       setTimeout(() => {
         handleClose();
       }, 2500);
-
     } catch (err: any) {
       setIsSending(false);
-      setErrorMessage(err.message || 'Error inesperado al conectar con el servicio de correo.');
+      setErrorMessage(
+        err.message || 'Error inesperado al conectar con el servicio de correo.'
+      );
     }
   };
-
-  const reportFindings = emailModalData.findings || [
-    {
-      id: 'f-fallback',
-      jaula: '103',
-      seccion: 'Fondo',
-      clasificacion: 'Rotura de Red',
-      observacion: emailModalData.redes || emailModalData.nombre,
-      fotoUrl: '/report_pecera409.jpg',
-      profundidad: '20 metros'
-    }
-  ];
 
   const totalAttachmentsCount = (includeOfficialPdf ? 1 : 0) + customAttachments.length;
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-fade-in">
-      
-      {/* Hidden native file input for custom attachments */}
-      <input 
+      <input
         ref={fileInputRef}
         type="file"
         multiple
@@ -330,7 +380,6 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
         className="hidden"
       />
 
-      {/* Sent Snackbar Notification */}
       {sentSuccess && (
         <div className="fixed bottom-6 left-6 z-[120] bg-slate-900 text-white px-5 py-4 rounded-xl shadow-2xl flex items-center gap-4 text-xs border border-emerald-500/40 animate-slide-in">
           <span className="flex items-center gap-2 font-medium">
@@ -338,30 +387,31 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
               <Check className="w-4 h-4 stroke-[3]" />
             </span>
             <span>
-              Correo oficial enviado con éxito a <strong>{customRecipient}</strong> ({totalAttachmentsCount} adjunto{totalAttachmentsCount === 1 ? '' : 's'}).
+              Correo oficial con PDF dinámico enviado con éxito a <strong>{customRecipient}</strong> ({totalAttachmentsCount} adjunto{totalAttachmentsCount === 1 ? '' : 's'}).
             </span>
           </span>
-          <button onClick={handleClose} className="text-cyan-400 hover:text-cyan-300 font-bold uppercase tracking-wider cursor-pointer ml-2">
+          <button
+            onClick={handleClose}
+            className="text-cyan-400 hover:text-cyan-300 font-bold uppercase tracking-wider cursor-pointer ml-2"
+          >
             Cerrar
           </button>
         </div>
       )}
 
-      {/* Modern Minimalist Container */}
       <div className="bg-white text-slate-800 rounded-2xl shadow-[0_25px_60px_rgba(15,23,42,0.18)] border border-slate-200/80 w-full max-w-2xl overflow-hidden flex flex-col relative font-sans animate-scale-in max-h-[92vh]">
-        
         {/* HEADER */}
         <div className="bg-slate-50/80 px-5 py-3.5 flex items-center justify-between border-b border-slate-200/60">
           <div className="flex items-center gap-2">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-500 animate-pulse" />
             <span className="text-[10px] font-bold text-slate-600 uppercase tracking-widest font-mono">
-              Despacho Oficial — Correo Electrónico
+              Despacho Oficial — Correo Electrónico + PDF en Tiempo Real
             </span>
             <span className="text-[9px] bg-cyan-100 text-cyan-800 font-mono px-2 py-0.5 rounded-md font-semibold">
               @subvision.servirov.cl
             </span>
           </div>
-          <button 
+          <button
             onClick={handleClose}
             className="p-1.5 rounded-full text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 transition-colors cursor-pointer"
           >
@@ -374,8 +424,8 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
           <div className="bg-red-50 border-b border-red-200 px-5 py-2.5 flex items-center gap-2.5 text-xs text-red-700">
             <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
             <span className="flex-1 font-medium">{errorMessage}</span>
-            <button 
-              onClick={() => setErrorMessage(null)} 
+            <button
+              onClick={() => setErrorMessage(null)}
               className="text-red-400 hover:text-red-600 text-[11px] font-bold cursor-pointer"
             >
               Cerrar
@@ -384,91 +434,136 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
         )}
 
         {showPdfPreview ? (
-          /* ================= ATTACHMENT PREVIEW OVERLAY ================= */
+          /* ================= REAL-TIME GENERATED PDF PREVIEW OVERLAY ================= */
           <div className="flex-grow bg-slate-900 flex flex-col min-h-[500px] overflow-hidden">
             <div className="bg-slate-800 px-5 py-2.5 flex items-center justify-between text-slate-300 text-xs border-b border-slate-700">
-              <button 
+              <button
                 onClick={() => setShowPdfPreview(false)}
                 className="flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 font-bold tracking-tight transition-colors cursor-pointer text-[10px] uppercase font-mono"
               >
                 <ChevronLeft className="w-4 h-4" />
                 <span>Volver al Borrador</span>
               </button>
-              <span className="font-mono text-slate-400 text-[10px] truncate max-w-xs">{pdfFilename}</span>
+              <span className="font-mono text-slate-400 text-[10px] truncate max-w-xs">
+                {pdfFilename} ({generatedPdf?.sizeLabel || 'Dinámico'})
+              </span>
+              {generatedPdf && (
+                <button
+                  onClick={handleDownloadRealPdf}
+                  className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-bold text-[10px] uppercase font-mono cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>Descargar PDF</span>
+                </button>
+              )}
             </div>
 
-            {/* Simulated PDF print sheet inside overlay */}
             <div className="flex-grow overflow-y-auto p-4 flex justify-center">
               <div className="bg-white w-full max-w-xl shadow-2xl p-6 text-slate-800 space-y-4 rounded-sm text-[9.5px] leading-relaxed my-2">
-                
-                {/* Header */}
                 <div className="flex justify-between items-center border-b border-slate-200 pb-3">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-black text-sky-700 tracking-wide uppercase">CAMANCHACA • SERVIROV</span>
+                    <span className="text-xs font-black text-sky-700 tracking-wide uppercase">
+                      SUBVISION • SERVIROV
+                    </span>
                   </div>
                   <div className="text-right">
-                    <h1 className="font-black text-slate-900 uppercase leading-none text-xs">Informe de Inspección ROV</h1>
-                    <p className="text-[8px] font-bold text-slate-400 uppercase mt-0.5">{centerName}</p>
+                    <h1 className="font-black text-slate-900 uppercase leading-none text-xs">
+                      Informe de Inspección ROV (Compilado en Tiempo Real)
+                    </h1>
+                    <p className="text-[8px] font-bold text-slate-400 uppercase mt-0.5">
+                      {centerName} • Folio {emailModalData.id}
+                    </p>
                   </div>
                 </div>
 
-                {/* Grid info */}
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-b border-slate-200 pb-3 font-medium text-[9px] text-slate-600">
-                  <div><strong>Fecha:</strong> {reportDate}</div>
-                  <div><strong>Piloto:</strong> {(emailModalData.piloto || 'Piloto ROV').toUpperCase()}</div>
-                  <div><strong>Centro:</strong> {centerName}</div>
-                  <div><strong>Puerto:</strong> {(emailModalData.puerto || 'Puerto Montt').toUpperCase()}</div>
+                  <div>
+                    <strong>Fecha:</strong> {reportDate}
+                  </div>
+                  <div>
+                    <strong>Horario Faena:</strong> {emailModalData.horaIngreso || '08:00'} -{' '}
+                    {emailModalData.horaSalida || '18:00'} ({emailModalData.jornada || 'Completa'})
+                  </div>
+                  <div>
+                    <strong>Piloto:</strong> {(emailModalData.piloto || 'Piloto ROV').toUpperCase()}
+                  </div>
+                  <div>
+                    <strong>Jefe Centro:</strong>{' '}
+                    {(emailModalData.jefeCentro || 'Jefe de Centro').toUpperCase()}
+                  </div>
+                  <div>
+                    <strong>Centro:</strong> {centerName}
+                  </div>
+                  <div>
+                    <strong>Puerto:</strong> {(emailModalData.puerto || 'Abierto').toUpperCase()}
+                  </div>
+                  <div className="col-span-2">
+                    <strong>Faena:</strong> {emailModalData.faenaRealizada || emailModalData.redes}
+                  </div>
+                  <div className="col-span-2">
+                    <strong>Nota Turno / Equipo:</strong>{' '}
+                    {emailModalData.notaTurnoEquipo || 'Sin cambio de turno'}
+                  </div>
                 </div>
 
-                {/* Cages List */}
                 <div className="space-y-4">
-                  {reportFindings.map((f: any, i: number) => {
-                    return (
-                      <div key={i} className="flex gap-4 border-b border-slate-100 pb-3 last:border-0">
-                        <div className="flex-1 space-y-1 text-slate-600">
-                          <p className="font-bold text-slate-800">Jaula {f.jaula} - Sección {f.seccion}</p>
-                          <p><strong>Clasificación:</strong> {f.clasificacion}</p>
-                          <p><strong>Profundidad:</strong> {f.profundidad}</p>
-                          <p><strong>Observación:</strong> {String(f.observacion || '').toUpperCase()}</p>
-                        </div>
-                        <div className="w-[100px] h-[60px] bg-slate-100 rounded border border-slate-200 overflow-hidden shrink-0 relative">
-                          <img 
-                            src={f.fotoUrl} 
-                            alt={`Hallazgo ${i + 1}`}
-                            className="w-full h-full object-cover" 
-                          />
-                        </div>
+                  {reportFindings.map((f: any, i: number) => (
+                    <div
+                      key={i}
+                      className="flex gap-4 border-b border-slate-100 pb-3 last:border-0"
+                    >
+                      <div className="flex-1 space-y-1 text-slate-600">
+                        <p className="font-bold text-slate-800">
+                          Jaula {f.jaula} - Sección {f.seccion}
+                        </p>
+                        <p>
+                          <strong>Clasificación:</strong> {f.clasificacion}
+                        </p>
+                        <p>
+                          <strong>Profundidad:</strong> {f.profundidad}
+                        </p>
+                        <p>
+                          <strong>Observación:</strong> {String(f.observacion || '').toUpperCase()}
+                        </p>
                       </div>
-                    );
-                  })}
+                      <div className="w-[100px] h-[60px] bg-slate-100 rounded border border-slate-200 overflow-hidden shrink-0 relative">
+                        <img
+                          src={f.fotoUrl}
+                          alt={`Hallazgo ${i + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
-                {/* Signatures */}
                 <div className="grid grid-cols-2 gap-6 pt-4 border-t border-slate-200 text-center text-[8px] text-slate-500 font-semibold">
                   <div>
                     <div className="w-24 border-b border-slate-300 mx-auto mb-1" />
-                    <p className="text-slate-800 font-bold">{emailModalData.piloto || 'Piloto ROV'}</p>
+                    <p className="text-slate-800 font-bold">
+                      {emailModalData.piloto || 'Piloto ROV'}
+                    </p>
                   </div>
                   <div>
                     <div className="w-24 border-b border-slate-300 mx-auto mb-1" />
-                    <p className="text-slate-800 font-bold">{emailModalData.jefeCentro || 'Jefe de Centro'}</p>
+                    <p className="text-slate-800 font-bold">
+                      {emailModalData.jefeCentro || 'Jefe de Centro'}
+                    </p>
                   </div>
                 </div>
-
               </div>
             </div>
           </div>
         ) : (
           /* ================= MODERN COMPOSE FORM ================= */
           <div className="flex-grow flex flex-col overflow-y-auto">
-            
             {/* TO (DESTINATARIO) FIELD */}
             <div className="px-5 py-2.5 flex items-center border-b border-slate-100 text-xs gap-3">
               <span className="w-16 text-slate-400 font-medium">Para:</span>
-              <input 
+              <input
                 type="text"
                 value={customRecipient}
-                onChange={(e) => setCustomRecipient(e.target.value)}
+                onChange={e => setCustomRecipient(e.target.value)}
                 className="flex-grow bg-slate-50/70 border border-slate-200/90 focus:border-cyan-500 focus:bg-white rounded-lg px-3 py-1.5 outline-none text-slate-800 transition-all placeholder:text-slate-400 font-semibold text-xs"
                 placeholder="destinatario@correo.cl (o varios separados por coma)"
               />
@@ -477,10 +572,10 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
             {/* SUBJECT FIELD */}
             <div className="px-5 py-2.5 flex items-center border-b border-slate-100 text-xs gap-3">
               <span className="w-16 text-slate-400 font-medium">Asunto:</span>
-              <input 
+              <input
                 type="text"
                 value={customSubject}
-                onChange={(e) => setCustomSubject(e.target.value)}
+                onChange={e => setCustomSubject(e.target.value)}
                 className="flex-grow bg-slate-50/70 border border-slate-200/90 focus:border-cyan-500 focus:bg-white rounded-lg px-3 py-1.5 outline-none text-slate-800 transition-all font-semibold text-xs"
                 placeholder="Asunto del correo"
               />
@@ -490,7 +585,7 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
             <div className="px-5 pt-3 pb-2 flex-grow flex flex-col">
               <textarea
                 value={emailBody}
-                onChange={(e) => setEmailBody(e.target.value)}
+                onChange={e => setEmailBody(e.target.value)}
                 className="w-full flex-grow bg-slate-50/30 border border-slate-200/60 rounded-xl p-3 outline-none focus:border-cyan-500 focus:bg-white text-xs text-slate-700 leading-relaxed font-sans resize-none placeholder:text-slate-400 transition-all"
                 rows={8}
                 placeholder="Escribe el cuerpo del mensaje aquí..."
@@ -506,8 +601,7 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                     Archivos Adjuntos ({totalAttachmentsCount})
                   </span>
                 </div>
-                
-                {/* Add files trigger */}
+
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -518,32 +612,47 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                 </button>
               </div>
 
-              {/* Attachments Chips List */}
               <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pt-1">
-                
-                {/* Official Report PDF Chip */}
                 {includeOfficialPdf ? (
                   <div className="bg-white hover:bg-slate-50 border border-slate-200 rounded-xl p-2 flex items-center gap-2.5 transition-all shadow-2xs group">
                     <div className="w-7 h-7 bg-red-100 border border-red-200 text-red-600 rounded flex items-center justify-center font-bold text-[9px] shrink-0">
                       PDF
                     </div>
                     <div className="text-left">
-                      <span className="text-[11px] font-bold text-slate-700 block max-w-[210px] truncate" title={pdfFilename}>
+                      <span
+                        className="text-[11px] font-bold text-slate-700 block max-w-[230px] truncate"
+                        title={pdfFilename}
+                      >
                         {pdfFilename}
                       </span>
-                      <span className="text-[9px] text-slate-400 block font-mono">
-                        184 KB • Reporte Oficial
+                      <span className="text-[9px] text-emerald-600 block font-mono font-semibold">
+                        {isGeneratingPdf ? (
+                          <span className="inline-flex items-center gap-1 text-cyan-600">
+                            <Loader2 className="w-2.5 h-2.5 animate-spin" /> Compilando datos en vivo...
+                          </span>
+                        ) : (
+                          `${generatedPdf?.sizeLabel || 'Dinámico'} • Generado en Tiempo Real`
+                        )}
                       </span>
                     </div>
                     <div className="flex items-center gap-1 ml-1">
-                      <button 
+                      <button
                         onClick={() => setShowPdfPreview(true)}
                         className="p-1 rounded text-slate-400 hover:bg-slate-100 hover:text-cyan-600 transition-all cursor-pointer"
                         title="Previsualizar reporte PDF"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
-                      <button 
+                      {generatedPdf && (
+                        <button
+                          onClick={handleDownloadRealPdf}
+                          className="p-1 rounded text-slate-400 hover:bg-slate-100 hover:text-emerald-600 transition-all cursor-pointer"
+                          title="Descargar archivo PDF real"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
                         onClick={() => setIncludeOfficialPdf(false)}
                         className="p-1 rounded text-slate-400 hover:bg-red-50 hover:text-red-500 transition-all cursor-pointer"
                         title="Quitar este adjunto"
@@ -562,34 +671,38 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                   </button>
                 )}
 
-                {/* Custom Uploaded Files Chips */}
-                {customAttachments.map((att) => {
+                {customAttachments.map(att => {
                   const isPdf = att.filename.toLowerCase().endsWith('.pdf');
                   const isImg = att.filename.toLowerCase().match(/\.(png|jpg|jpeg|webp)$/);
-                  const badgeColor = isPdf 
-                    ? 'bg-red-100 text-red-600 border-red-200' 
-                    : isImg 
-                      ? 'bg-purple-100 text-purple-600 border-purple-200' 
+                  const badgeColor = isPdf
+                    ? 'bg-red-100 text-red-600 border-red-200'
+                    : isImg
+                      ? 'bg-purple-100 text-purple-600 border-purple-200'
                       : 'bg-blue-100 text-blue-600 border-blue-200';
                   const badgeText = isPdf ? 'PDF' : isImg ? 'IMG' : 'DOC';
 
                   return (
-                    <div 
+                    <div
                       key={att.id}
                       className="bg-white hover:bg-slate-50 border border-slate-200 rounded-xl p-2 flex items-center gap-2.5 transition-all shadow-2xs group"
                     >
-                      <div className={`w-7 h-7 rounded border flex items-center justify-center font-bold text-[9px] shrink-0 ${badgeColor}`}>
+                      <div
+                        className={`w-7 h-7 rounded border flex items-center justify-center font-bold text-[9px] shrink-0 ${badgeColor}`}
+                      >
                         {badgeText}
                       </div>
                       <div className="text-left">
-                        <span className="text-[11px] font-bold text-slate-700 block max-w-[180px] truncate" title={att.filename}>
+                        <span
+                          className="text-[11px] font-bold text-slate-700 block max-w-[180px] truncate"
+                          title={att.filename}
+                        >
                           {att.filename}
                         </span>
                         <span className="text-[9px] text-slate-400 block font-mono">
                           {att.size} • Adjunto
                         </span>
                       </div>
-                      <button 
+                      <button
                         onClick={() => removeCustomAttachment(att.id)}
                         className="p-1 rounded text-slate-400 hover:bg-red-50 hover:text-red-500 transition-all cursor-pointer ml-1"
                         title="Eliminar archivo adjunto"
@@ -599,24 +712,21 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                     </div>
                   );
                 })}
-
               </div>
             </div>
 
             {/* FOOTER ACTION BAR */}
             <div className="px-5 py-3.5 border-t border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
               <div className="flex items-center gap-3">
-                
-                {/* Send Button */}
                 <button
                   onClick={handleSend}
-                  disabled={isSending}
+                  disabled={isSending || isGeneratingPdf}
                   className="bg-cyan-600 hover:bg-cyan-500 active:scale-[0.98] disabled:bg-slate-300 text-white text-xs font-bold px-6 py-2.5 rounded-xl shadow-sm transition-all flex items-center gap-2 cursor-pointer select-none font-sans"
                 >
                   {isSending ? (
                     <>
                       <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Despachando correo y adjuntos...</span>
+                      <span>Compilando PDF y despachando correo...</span>
                     </>
                   ) : (
                     <>
@@ -626,8 +736,7 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                   )}
                 </button>
 
-                {/* Attach File Button Shortcut */}
-                <button 
+                <button
                   onClick={() => fileInputRef.current?.click()}
                   className="p-2 rounded-xl text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-medium border border-slate-200 bg-white"
                   title="Adjuntar otro documento o PDF"
@@ -637,7 +746,6 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                 </button>
               </div>
 
-              {/* Discard button */}
               <button
                 onClick={handleClose}
                 className="p-2 rounded-xl text-slate-400 hover:bg-red-50 hover:text-red-600 transition-all cursor-pointer"
@@ -646,10 +754,8 @@ ${emailBody.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
-
           </div>
         )}
-
       </div>
     </div>
   );

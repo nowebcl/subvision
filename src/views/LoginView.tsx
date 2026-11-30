@@ -9,8 +9,8 @@ export const LoginView: React.FC = () => {
   const [isRegistering, setIsRegistering] = useState(false);
 
   // Login Form States
-  const [email, setEmail] = useState('operador@servirov.cl');
-  const [password, setPassword] = useState('ClaveSeguraSubvision123!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   
   // Register Form States
@@ -21,6 +21,8 @@ export const LoginView: React.FC = () => {
   const [regCenterName, setRegCenterName] = useState('');
   const [regCenterLocation, setRegCenterLocation] = useState('');
   const [regCenterRegion, setRegCenterRegion] = useState('Región de Los Lagos');
+  const [regGridFormat, setRegGridFormat] = useState<'2x7 Chocolate' | '2x8 Chocolate' | '2x10 Chocolate' | '1x8 Tren'>('2x7 Chocolate');
+  const [regIsFreshwater, setRegIsFreshwater] = useState(false);
 
   // Shared status states
   const [error, setError] = useState<string | null>(null);
@@ -60,34 +62,16 @@ export const LoginView: React.FC = () => {
         role: regRole,
         centerName: regCenterName,
         centerLocation: regCenterLocation,
-        centerRegion: regCenterRegion
+        centerRegion: regCenterRegion,
+        gridFormat: regGridFormat,
+        isFreshwater: regIsFreshwater
       });
       setLoading(false);
     } catch (err: any) {
       setLoading(false);
-      setError(err.message || 'Ocurrió un error al registrar el usuario en Supabase.');
+      setError(err.message || 'Ocurrió un error al registrar el usuario en PocketBase.');
     }
   };
-
-  const handleQuickFillAdmin = () => {
-    setEmail('operador@servirov.cl');
-    setPassword('ClaveSeguraSubvision123!');
-    setError(null);
-  };
-
-  const handleQuickFillPiloto = () => {
-    setEmail('piloto@servirov.cl');
-    setPassword('ClavePiloto123!');
-    setError(null);
-  };
-
-  const handleQuickFillCliente = () => {
-    setEmail('cliente@servirov.cl');
-    setPassword('ClaveCliente123!');
-    setError(null);
-  };
-
-  const handleQuickFill = handleQuickFillAdmin;
 
   return (
     <div className="relative min-h-screen flex items-center justify-center bg-slate-950 overflow-y-auto text-slate-200 py-10 px-4">
@@ -116,7 +100,7 @@ export const LoginView: React.FC = () => {
               />
             </div>
             <h1 className="text-white font-extrabold text-lg tracking-wider leading-none">SUBVISION</h1>
-            <p className="text-slate-400 text-[10px] tracking-widest font-mono uppercase mt-1">Servirov OS</p>
+            <p className="text-slate-400 text-[10px] tracking-widest font-mono uppercase mt-1">SERVIROV</p>
           </div>
 
           {error && (
@@ -303,6 +287,29 @@ export const LoginView: React.FC = () => {
                 </select>
               </div>
 
+              {/* Plantilla de Formato de Módulos (Chocolate 2xN vs Tren 1xN) y Tipo de Agua */}
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={regGridFormat}
+                  onChange={(e: any) => setRegGridFormat(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-slate-950/40 border border-slate-700/50 rounded-xl text-slate-300 focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:border-cyan-500 transition-all text-xs cursor-pointer appearance-none"
+                >
+                  <option value="2x7 Chocolate" className="bg-slate-900 text-slate-200">Formato 2x7 Chocolate</option>
+                  <option value="2x8 Chocolate" className="bg-slate-900 text-slate-200">Formato 2x8 Chocolate</option>
+                  <option value="2x10 Chocolate" className="bg-slate-900 text-slate-200">Formato 2x10 Chocolate</option>
+                  <option value="1x8 Tren" className="bg-slate-900 text-slate-200">Formato 1x8 Tren</option>
+                </select>
+
+                <select
+                  value={regIsFreshwater ? 'fresh' : 'marine'}
+                  onChange={(e) => setRegIsFreshwater(e.target.value === 'fresh')}
+                  className="w-full px-3 py-2.5 bg-slate-950/40 border border-slate-700/50 rounded-xl text-slate-300 focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:border-cyan-500 transition-all text-xs cursor-pointer appearance-none"
+                >
+                  <option value="marine" className="bg-slate-900 text-slate-200">Mar (Pecera + Lobera)</option>
+                  <option value="fresh" className="bg-slate-900 text-slate-200">Agua Dulce (Solo Pecera)</option>
+                </select>
+              </div>
+
               {/* Submit Button */}
               <button
                 type="submit"
@@ -333,32 +340,11 @@ export const LoginView: React.FC = () => {
             </form>
           )}
 
-          {/* Separator (only in Login mode) */}
+          {/* Footer note in Login mode */}
           {!isRegistering && (
-            <>
-              <div className="flex items-center my-4">
-                <div className="flex-1 h-px bg-slate-800" />
-                <span className="px-3 text-slate-500 text-xs font-mono select-none">o</span>
-                <div className="flex-1 h-px bg-slate-800" />
-              </div>
-
-              {/* Google Login Option */}
-              <button
-                type="button"
-                onClick={handleQuickFill}
-                className="w-full py-3 px-4 bg-transparent border border-slate-700/60 hover:bg-slate-900/40 text-slate-200 font-medium rounded-xl transition-all duration-300 flex items-center justify-center gap-2 active:scale-[0.98] text-xs"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                  <path fill="#EA4335" d="M12 5.04c1.66 0 3.2.57 4.38 1.69l3.27-3.27C17.67 1.48 14.98 1 12 1 7.35 1 3.4 3.65 1.5 7.5l3.86 3C6.31 7.69 8.97 5.04 12 5.04z" />
-                  <path fill="#4285F4" d="M23.49 12.27c0-.81-.07-1.59-.2-2.36H12v4.51h6.46c-.29 1.48-1.14 2.73-2.4 3.58l3.76 2.91c2.2-2.03 3.67-5.02 3.67-8.64z" />
-                  <path fill="#FBBC05" d="M5.36 10.5c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29L1.5 2.92A11.96 11.96 0 000 8.21c0 1.94.46 3.77 1.5 5.29l3.86-3z" />
-                  <path fill="#34A853" d="M12 23c3.24 0 5.97-1.07 7.96-2.91l-3.76-2.91c-1.1.74-2.52 1.18-4.2 1.18-3.03 0-5.69-2.65-6.64-5.46L1.5 16.81C3.4 20.35 7.35 23 12 23z" />
-                </svg>
-                <span>Entrar con Google</span>
-              </button>
-
-
-            </>
+            <div className="mt-4 pt-3 border-t border-slate-800/70 text-center text-[10px] text-slate-500 font-mono">
+              Acceso exclusivo para personal y centros autorizados
+            </div>
           )}
 
         </div>

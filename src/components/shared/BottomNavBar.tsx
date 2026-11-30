@@ -3,7 +3,6 @@ import { useApp } from '../../context/AppContext';
 import { 
   LayoutDashboard, 
   Anchor, 
-  MessageSquareCode,
   AlertTriangle
 } from 'lucide-react';
 
@@ -12,9 +11,8 @@ export const BottomNavBar: React.FC = () => {
 
   const navItems = [
     { id: 'dashboard', name: 'Informes', icon: LayoutDashboard, badge: activeAlerts.filter(a => !a.acknowledged).length },
-    { id: 'installations', name: 'Módulos', icon: Anchor, badge: 0 },
-    { id: 'findings', name: 'Hallazgos', icon: AlertTriangle, badge: 0 },
-    { id: 'multimodal', name: 'Agente IA', icon: MessageSquareCode, badge: 0 }
+    { id: 'installations', name: 'Estructuras', icon: Anchor, badge: 0 },
+    { id: 'findings', name: 'Hallazgos', icon: AlertTriangle, badge: 0 }
   ];
 
   return (

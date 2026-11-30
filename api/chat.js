@@ -1,83 +1,255 @@
 /**
- * SUBVISION - Proxy Serverless para DeepSeek API
- * 
- * Este endpoint actúa como intermediario entre el frontend y la API de DeepSeek.
- * La clave API NUNCA llega al navegador — vive solo en el servidor de Vercel.
- * 
+ * SUBVISION - Proxy Serverless para Agente IA con Google Gemini API (gemini-2.5-flash)
+ * + Respaldo gratuito Groq (Llama 3.3 70B) / DeepSeek + Contexto en vivo desde PocketBase
+ * + Guardrails Estrictos de Dominio
+ *
  * Ruta: /api/chat
  * Método: POST
- * Body: { messages: [...], model: string, temperature?: number }
+ * Body: { messages: [...], model?: string, temperature?: number, mcpTools?: [...], centerId?: string }
  */
+import { pbListAll, mapPbCenterToApp, mapPbReportToApp, mapPbUserToApp } from './pbClient.js';
+
+const DOMAIN_GUARDRAIL_PREFIX = `INSTRUCCIÓN DE SISTEMA INQUEBRANTABLE (GUARDRAIL DE DOMINIO SUBVISION):
+ÚNICAMENTE estás autorizado para responder consultas sobre:
+1. Hallazgos submarinos registrados en SUBVISION (fisuras, roturas de red pecera/lobera, biofouling/suciedad, líneas de fondeo, muertos, sobretensión).
+2. Informes ROV generados (fechas, rangos de fecha, pilotos, centros, horarios de faena, estado pendiente o solucionado).
+3. Centros de cultivo, estructuras (módulos, pontón, OXXO, ensilaje, materiales), telemetría oceanográfica, grado de suciedad y fechas de lavado.
+4. Uso y funcionamiento de la aplicación SUBVISION.
+
+REGLA ANTI-ALUCINACIÓN ESTRICTA:
+- Responde EXCLUSIVAMENTE con los datos reales presentes en el bloque "BASE DE DATOS EN VIVO (POCKETBASE)" que se adjunta abajo.
+- NUNCA inventes informes, hallazgos, fechas, jaulas, pilotos, tensiones ni mediciones.
+- Si para un centro hay 0 informes, 0 hallazgos o 0 estructuras registradas, indícalo claramente.
+- Si el usuario pregunta por CUALQUIER tema fuera de SUBVISION (recetas, deportes, política, código ajeno, cultura general, chistes, etc.), rechaza educadamente indicando que solo atiendes consultas técnicas sobre hallazgos, informes, estructuras y uso de SUBVISION.\n\n`;
+
+async function buildLivePocketBaseContext(centerId) {
+  try {
+    const [pbCenters, pbReports, pbUsers] = await Promise.all([
+      pbListAll('aquaculture_centers', 'name').catch(() => []),
+      pbListAll('rov_reports', '-fecha,-created').catch(() => []),
+      pbListAll('users', 'name').catch(() => [])
+    ]);
+
+    const centers = pbCenters.map(mapPbCenterToApp);
+    const scopedCenters = centerId
+      ? centers.filter(c => c.id === centerId)
+      : centers;
+    const reports = pbReports
+      .map(mapPbReportToApp)
+      .filter(r => !centerId || !r.centroId || r.centroId === centerId);
+    const users = pbUsers
+      .map(mapPbUserToApp)
+      .filter(u => !centerId || !u.centerId || u.centerId === centerId);
+
+    const summary = {
+      fuente: 'PocketBase en vivo (https://pocket.servirov.cl)',
+      centros: scopedCenters.map(c => ({
+        id: c.id,
+        nombre: c.name,
+        ubicacion: c.location || 'Sin registrar',
+        aguaDulce: c.isFreshwater,
+        formato: c.gridFormat || 'Sin registrar',
+        totalJaulas: (c.cages || []).length,
+        totalEstructuras: (c.structures || []).length,
+        totalLineasFondeo: (c.mooringLines || []).length,
+        estructuras: (c.structures || []).map(s => ({
+          nombre: s.name,
+          categoria: s.category,
+          suciedad: s.foulingLevel,
+          lavada: s.wasWashed,
+          fechaLavado: s.lastWashedDate || 'Sin registro'
+        }))
+      })),
+      operativosDelCentro: users.map(u => ({
+        nombre: u.name,
+        rol: u.role,
+        correo: u.email
+      })),
+      totalInformesROV: reports.length,
+      informesROV: reports.slice(0, 40).map(r => ({
+        id: r.id,
+        fecha: r.fecha,
+        nombre: r.nombre,
+        piloto: r.piloto,
+        puerto: r.puerto,
+        estadoHallazgo: r.estadoHallazgo,
+        redes: r.redes,
+        hallazgos: (r.findings || []).map(f => ({
+          jaula: f.jaula,
+          seccion: f.seccion,
+          clasificacion: f.clasificacion,
+          profundidad: f.profundidad,
+          observacion: f.observacion
+        }))
+      }))
+    };
+
+    return `\n\n=== BASE DE DATOS EN VIVO (POCKETBASE) ===\n${JSON.stringify(summary, null, 2)}\n=== FIN DATOS POCKETBASE ===\n`;
+  } catch (err) {
+    console.warn('[SUBVISION Chat] No se pudo consultar PocketBase en vivo:', err.message);
+    return '';
+  }
+}
 
 export default async function handler(req, res) {
-  // Solo aceptar POST
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método no permitido. Usa POST.' });
   }
 
-  // Leer la clave desde el entorno del servidor (nunca expuesta al cliente)
-  const apiKey = process.env.DEEPSEEK_API_KEY;
-  if (!apiKey) {
-    console.error('[SUBVISION] DEEPSEEK_API_KEY no configurada en el servidor.');
-    return res.status(500).json({ error: 'Configuración de servidor incompleta.' });
-  }
+  const { messages, model = 'gemini-2.5-flash', temperature = 0.2, mcpTools, centerId = '' } = req.body || {};
 
-  // Validar body
-  const { messages, model = 'deepseek-chat', temperature = 0.2 } = req.body;
   if (!messages || !Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'El campo messages es requerido y debe ser un array.' });
   }
 
-  // Seguridad: limitar tamaño de mensajes para evitar abuso
-  if (messages.length > 20) {
+  if (messages.length > 25) {
     return res.status(400).json({ error: 'Demasiados mensajes en la conversación.' });
   }
 
-  // Limitar tokens de contenido (prevenir prompt injection masivo)
   const totalChars = messages.reduce((acc, m) => acc + (m.content?.length || 0), 0);
-  if (totalChars > 32000) {
-    return res.status(400).json({ error: 'Contenido demasiado extenso.' });
+  if (totalChars > 96000) {
+    return res.status(400).json({ error: 'Contenido de contexto demasiado extenso.' });
   }
 
-  // Modelos permitidos (whitelist)
-  const allowedModels = ['deepseek-chat', 'deepseek-reasoner'];
-  const safeModel = allowedModels.includes(model) ? model : 'deepseek-chat';
+  const livePbContext = await buildLivePocketBaseContext(centerId);
+  const systemMessage = messages.find(m => m.role === 'system')?.content || '';
+  const enforcedSystemPrompt = `${DOMAIN_GUARDRAIL_PREFIX}${livePbContext}\n${systemMessage}`;
+  const conversationMessages = messages.filter(m => m.role !== 'system');
 
-  // Construir body para DeepSeek
-  const deepseekBody = {
-    model: safeModel,
-    messages,
-    ...(safeModel !== 'deepseek-reasoner' && { temperature: Number(temperature) }),
-  };
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY;
+  const deepseekKey = process.env.DEEPSEEK_API_KEY;
 
-  try {
-    const response = await fetch('https://api.deepseek.com/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(deepseekBody),
-    });
+  // 1. PRIORIDAD 1: GOOGLE GEMINI API (gemini-3.8-flash - capa gratuita)
+  if (geminiKey) {
+    const requestedGemini = String(model || '');
+    const targetGeminiModel =
+      requestedGemini.startsWith('gemini-') && requestedGemini !== 'gemini-2.5-flash'
+        ? requestedGemini
+        : 'gemini-3.8-flash';
+    try {
+      const geminiContents = conversationMessages.map(m => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: String(m.content || '') }]
+      }));
 
-    const data = await response.json();
+      const geminiBody = {
+        systemInstruction: {
+          parts: [{ text: enforcedSystemPrompt }]
+        },
+        contents: geminiContents,
+        generationConfig: {
+          temperature: Number(temperature ?? 0.2),
+          maxOutputTokens: 1200
+        }
+      };
 
-    if (!response.ok) {
-      const errorMsg = data?.error?.message || response.statusText;
-      console.error(`[SUBVISION] Error DeepSeek ${response.status}: ${errorMsg}`);
-      return res.status(response.status).json({ error: `Error en API: ${errorMsg}` });
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetGeminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(geminiBody)
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) {
+        const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim() || '';
+        if (text) {
+          return res.status(200).json({
+            content: text,
+            provider: 'google-gemini',
+            model: targetGeminiModel,
+            mcpToolsRegistered: Array.isArray(mcpTools) ? mcpTools.length : 4,
+            liveDb: 'pocketbase'
+          });
+        }
+      } else {
+        console.warn(`[SUBVISION] Gemini API (${response.status}):`, data?.error?.message);
+      }
+    } catch (geminiErr) {
+      console.warn('[SUBVISION] Fallo llamada Gemini API, evaluando motor de respaldo:', geminiErr);
     }
-
-    // Devolver solo el contenido necesario al cliente
-    const content = data?.choices?.[0]?.message?.content?.trim() ?? '';
-    if (!content) {
-      return res.status(502).json({ error: 'La API no retornó contenido válido.' });
-    }
-
-    return res.status(200).json({ content });
-
-  } catch (err) {
-    console.error('[SUBVISION] Error en proxy:', err);
-    return res.status(500).json({ error: 'Error interno del servidor proxy.' });
   }
+
+  // 2. PRIORIDAD 2 / RESPALDO GRATUITO: GROQ API (openai/gpt-oss-120b)
+  if (groqKey) {
+    try {
+      const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${groqKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b',
+          messages: [
+            { role: 'system', content: enforcedSystemPrompt },
+            ...conversationMessages
+          ],
+          temperature: Number(temperature ?? 0.2)
+        })
+      });
+
+      const groqData = await groqResponse.json().catch(() => ({}));
+      if (groqResponse.ok) {
+        const content = groqData?.choices?.[0]?.message?.content?.trim() || '';
+        if (content) {
+          return res.status(200).json({
+            content,
+            provider: 'groq-free',
+            model: 'openai/gpt-oss-120b',
+            mcpToolsRegistered: Array.isArray(mcpTools) ? mcpTools.length : 4,
+            liveDb: 'pocketbase'
+          });
+        }
+      } else {
+        console.warn(`[SUBVISION] Groq API (${groqResponse.status}):`, groqData?.error?.message);
+      }
+    } catch (groqErr) {
+      console.warn('[SUBVISION] Error en respaldo Groq:', groqErr);
+    }
+  }
+
+  // 3. PRIORIDAD 3 / FALLBACK: DEEPSEEK API
+  if (deepseekKey) {
+    try {
+      const safeModel = model === 'deepseek-reasoner' ? 'deepseek-reasoner' : 'deepseek-chat';
+      const response = await fetch('https://api.deepseek.com/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${deepseekKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: safeModel,
+          messages: [
+            { role: 'system', content: enforcedSystemPrompt },
+            ...conversationMessages
+          ],
+          ...(safeModel !== 'deepseek-reasoner' && { temperature: Number(temperature ?? 0.2) })
+        })
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const errorMsg = data?.error?.message || response.statusText;
+        return res.status(response.status).json({ error: `Error en API IA: ${errorMsg}` });
+      }
+
+      const content = data?.choices?.[0]?.message?.content?.trim() ?? '';
+      return res.status(200).json({
+        content,
+        provider: 'deepseek',
+        model: safeModel,
+        liveDb: 'pocketbase'
+      });
+    } catch (err) {
+      console.error('[SUBVISION] Error en proxy IA:', err);
+      return res.status(500).json({ error: 'Error interno del servidor proxy de IA.' });
+    }
+  }
+
+  return res.status(500).json({
+    error: 'No hay claves de IA configuradas en el servidor (configure GEMINI_API_KEY o VITE_GROQ_API_KEY en .env).'
+  });
 }

@@ -9,8 +9,8 @@
   
   <!-- Tailwind CSS CDN for styling the HUD overlay -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Supabase CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- PocketBase SDK CDN -->
+  <script src="https://unpkg.com/pocketbase@0.25.2/dist/pocketbase.umd.js"></script>
   <!-- Three.js and OrbitControls via CDN -->
   <script src="https://unpkg.com/three@0.147.0/build/three.min.js"></script>
   <script src="https://unpkg.com/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
@@ -97,26 +97,40 @@
       </div>
       <div>
         <h2 class="text-white font-extrabold text-sm tracking-wide leading-none">SUBVISION VISOR 3D</h2>
-        <span class="text-[9px] font-mono text-cyan-400 font-bold uppercase tracking-widest">SERVIROV LIVE DB ENGINE</span>
+        <span class="text-[9px] font-mono text-cyan-400 font-bold uppercase tracking-widest">SERVIROV</span>
       </div>
     </div>
 
-    <!-- Center Cards Mockup -->
-    <div class="flex gap-3 pointer-events-auto text-xs">
-      <div class="hud-card px-4 py-2 rounded-xl text-white">
+    <!-- Center Cards & Date Selector -->
+    <div class="flex flex-wrap items-center gap-2.5 pointer-events-auto text-xs">
+      <div class="hud-card px-3.5 py-2 rounded-xl text-white">
         <span class="text-[8px] text-slate-400 uppercase font-bold block leading-none">Centro de Cultivo</span>
-        <span id="center-name" class="font-bold">Centro Pilpilehue</span>
+        <span id="center-name" class="font-bold">Sin Centro</span>
       </div>
-      <div class="hud-card px-4 py-2 rounded-xl text-white">
+      <div class="hud-card px-3.5 py-2 rounded-xl text-white">
         <span class="text-[8px] text-slate-400 uppercase font-bold block leading-none">Módulo Estructura</span>
-        <span class="font-bold">Grid 2x7 (14 Jaulas)</span>
+        <span id="center-format-label" class="font-bold">-</span>
+        <span id="center-env-label" class="text-[9px] font-mono text-cyan-300 block leading-tight">-</span>
+      </div>
+      <!-- Selector de Fecha de Faena -->
+      <div class="hud-card px-3 py-1.5 rounded-xl text-white flex items-center gap-2 border border-cyan-500/40">
+        <div>
+          <span class="text-[7.5px] text-cyan-300 uppercase font-bold block leading-none">Fecha de Faena</span>
+          <input type="date" id="hud-working-date" onchange="onHudDateChange(this.value)" class="bg-transparent border-none text-white font-mono font-bold text-[11px] outline-none cursor-pointer p-0 mt-0.5" />
+        </div>
+        <button id="hud-btn-add-finding" onclick="openAddFindingModal()" class="px-2.5 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-[10px] cursor-pointer border-none transition-all whitespace-nowrap">
+          ➕ Hallazgo
+        </button>
+        <button onclick="openFirstOrCalendarDrawer()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-[10px] cursor-pointer border border-cyan-500/30 transition-all whitespace-nowrap">
+          📋 Informes
+        </button>
       </div>
       <!-- Jornada de Inspección Status Badge -->
       <div id="hud-jornada-badge" class="hud-card px-3.5 py-1.5 rounded-xl text-white flex items-center gap-2.5 border border-emerald-500/40 bg-emerald-950/30">
         <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.9)] animate-pulse"></span>
         <div>
           <span class="text-[7.5px] text-emerald-300 uppercase font-bold block leading-none">Jornada de Inspección</span>
-          <span id="hud-jornada-count" class="font-mono font-bold text-[11px] text-white">0 / 14 Inspeccionados</span>
+          <span id="hud-jornada-count" class="font-mono font-bold text-[11px] text-white">0 / 0 Inspeccionados</span>
         </div>
       </div>
     </div>
@@ -172,19 +186,22 @@
           </button>
         </div>
 
-        <div id="hero-photo-frame" onclick="openHeroPhotoFullscreen()" class="relative w-full aspect-video rounded-xl overflow-hidden bg-black border-2 border-cyan-500/50 cursor-pointer group shadow-lg">
-          <img id="field-hero-photo" src="/report_pecera409.jpg" alt="Captura Piloto ROV" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+        <div id="hero-photo-frame" onclick="openHeroPhotoFullscreen()" class="relative w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border-2 border-cyan-500/30 cursor-pointer group shadow-lg flex items-center justify-center">
+          <img id="field-hero-photo" src="" alt="Captura Piloto ROV" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 hidden" />
+          <div id="field-hero-empty" class="text-center px-4 text-slate-400 font-mono text-[11px]">
+            Sin fotografía capturada
+          </div>
           <!-- Top OSD Telemetry Overlay -->
           <div class="absolute top-2 inset-x-2 flex items-center justify-between bg-slate-950/80 backdrop-blur-xs px-2.5 py-1 rounded-lg text-[9px] font-mono text-white border border-white/10">
             <span id="field-osd-date" class="flex items-center gap-1.5">
-              <span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>
-              REC • 2026-07-21
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+              SIN REGISTRO
             </span>
-            <span id="field-osd-coords" class="text-cyan-300 font-bold">JAULA 103 • Z: -20m</span>
+            <span id="field-osd-coords" class="text-cyan-300 font-bold">-</span>
           </div>
           <!-- Bottom OSD Pilot Overlay -->
           <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-slate-950 via-slate-950/85 to-transparent p-2.5 flex items-center justify-between text-[10px] font-mono text-white">
-            <span id="field-piloto" class="truncate font-semibold text-slate-100">👨‍✈️ Piloto: Cristian Barcena Córdova</span>
+            <span id="field-piloto" class="truncate font-semibold text-slate-100">👨‍✈️ Piloto: -</span>
             <span id="field-estado-badge" class="px-2 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider border leading-none shrink-0">-</span>
           </div>
         </div>
@@ -269,7 +286,7 @@
         <p id="findings-total-count" style="font-size:14px;font-weight:700;color:#fff;margin:0 0 8px 0;">— hallazgos</p>
 
         <!-- Registrar Hallazgo Button -->
-        <button onclick="openAddFindingModal()" style="width:100%;margin-bottom:12px;padding:7px 10px;background:rgba(6,182,212,0.08);color:#22d3ee;font-weight:700;font-size:10px;border-radius:8px;border:1px dashed rgba(6,182,212,0.35);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.15s;font-family:sans-serif;" onmouseenter="this.style.background='rgba(6,182,212,0.18)'" onmouseleave="this.style.background='rgba(6,182,212,0.08)'">
+        <button id="drawer-btn-add-finding" onclick="openAddFindingModal()" style="width:100%;margin-bottom:12px;padding:7px 10px;background:rgba(6,182,212,0.08);color:#22d3ee;font-weight:700;font-size:10px;border-radius:8px;border:1px dashed rgba(6,182,212,0.35);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.15s;font-family:sans-serif;" onmouseenter="this.style.background='rgba(6,182,212,0.18)'" onmouseleave="this.style.background='rgba(6,182,212,0.08)'">
           <span>➕ Registrar Hallazgo en Módulo</span>
         </button>
 
@@ -303,8 +320,11 @@
 
     </div>
 
-    <div class="border-t border-cyan-500/10 pt-4 text-[10px] text-slate-500 font-mono text-center">
-      SUBVISION 3D VISUALIZER ENGINE
+    <div class="border-t border-cyan-500/10 pt-3 flex items-center justify-between gap-2 text-[10px] text-slate-500 font-mono">
+      <span>SUBVISION</span>
+      <a href="/" class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 font-sans font-bold text-[10px] no-underline transition-all">
+        📄 Generar Informe PDF en Panel
+      </a>
     </div>
   </div>
 
@@ -392,16 +412,155 @@
   <script>
     // Global parameters
     let scene, camera, renderer, controls;
-    let cageGroup;
+    let cageGroup, mooringGroup;
     let threeMarkers = []; // Array of 3D marker components
     let interactiveStructureMeshes = []; // Array of clickable 3D structure meshes (cages, nets, lobera, fondeo)
     let cageVisualHighlightBox = null;
     let hoveredStructureMesh = null;
-    let currentHeroPhotoUrl = '/report_pecera409.jpg';
+    let currentHeroPhotoUrl = '';
+
+    function setHeroPhoto(url) {
+      currentHeroPhotoUrl = url || '';
+      const img = document.getElementById('field-hero-photo');
+      const empty = document.getElementById('field-hero-empty');
+      const zoomBtn = document.getElementById('btn-zoom-hero-photo');
+      if (currentHeroPhotoUrl) {
+        if (img) {
+          img.src = currentHeroPhotoUrl;
+          img.classList.remove('hidden');
+        }
+        if (empty) empty.classList.add('hidden');
+        if (zoomBtn) zoomBtn.classList.remove('hidden');
+      } else {
+        if (img) {
+          img.removeAttribute('src');
+          img.classList.add('hidden');
+        }
+        if (empty) empty.classList.remove('hidden');
+        if (zoomBtn) zoomBtn.classList.add('hidden');
+      }
+    }
     let allReports = [];
     let activeReportId = null;
-    let calendarViewDate = new Date(2026, 6, 1);
+    function getTodayIsoDate() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    let calendarViewDate = new Date();
     let marineEngine = null;
+
+    // Dynamic Installation Config (matches React AquacultureCenter gridFormat & isFreshwater)
+    const DEFAULT_CENTER_CONFIGS = {};
+
+    function parseGridFormat(gridFormat) {
+      const str = String(gridFormat || '2x7 Chocolate');
+      const m = str.match(/(\d+)\s*x\s*(\d+)/i);
+      const rows = m ? Math.max(1, parseInt(m[1], 10)) : 2;
+      const cols = m ? Math.max(1, parseInt(m[2], 10)) : 7;
+      return { rows, cols, totalCages: rows * cols, isTrain: rows === 1 };
+    }
+
+    function inferCageBaseFromCenter(centerObj) {
+      if (centerObj && Array.isArray(centerObj.cages) && centerObj.cages.length > 0) {
+        const cageMatch = String(centerObj.cages[0].name || centerObj.cages[0].id || '').match(/(\d{3})/);
+        if (cageMatch) {
+          const num = parseInt(cageMatch[1], 10);
+          return Math.floor(num / 100) * 100;
+        }
+      }
+      if (centerObj && Array.isArray(centerObj.modulesList) && centerObj.modulesList.length > 0) {
+        const modMatch = String(centerObj.modulesList[0].name || centerObj.modulesList[0] || '').match(/(\d{3})/);
+        if (modMatch) return parseInt(modMatch[1], 10);
+      }
+      return 100;
+    }
+
+    function getCenterInstallationConfig(centerIdOverride, serverCenters) {
+      const urlParams = new URLSearchParams(window.location.search);
+      const requestedCid = centerIdOverride || urlParams.get('center') || '';
+
+      let centersList = Array.isArray(serverCenters) ? serverCenters : [];
+      if (centersList.length === 0) {
+        try {
+          const saved = localStorage.getItem('subvision_centers');
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) centersList = parsed;
+          }
+        } catch (e) {}
+      }
+
+      let foundCenter = requestedCid
+        ? (centersList.find(c => c && c.id === requestedCid) || centersList[0] || null)
+        : (centersList[0] || null);
+
+      const cid = (foundCenter && foundCenter.id) || requestedCid || '';
+      const gridFormat = (foundCenter && foundCenter.gridFormat) || '2x7 Chocolate';
+      const isFreshwater = (foundCenter && typeof foundCenter.isFreshwater === 'boolean') ? foundCenter.isFreshwater : false;
+      const name = (foundCenter && foundCenter.name) || 'Sin Centro Asignado';
+      const jefeCentro = (foundCenter && foundCenter.jefeCentro) || '';
+      const cageBase = inferCageBaseFromCenter(foundCenter);
+      const parsed = parseGridFormat(gridFormat);
+
+      return {
+        centerId: cid,
+        name,
+        jefeCentro,
+        gridFormat,
+        isFreshwater,
+        cageBase,
+        rows: parsed.rows,
+        cols: parsed.cols,
+        totalCages: parsed.totalCages,
+        isTrain: parsed.isTrain,
+        cageW: 22,
+        cageD: 22,
+        cageSpacing: 2
+      };
+    }
+
+    let activeCenterConfig = getCenterInstallationConfig();
+
+    function updateCenterHudDisplay(cfg) {
+      const config = cfg || activeCenterConfig;
+      const nameEl = document.getElementById('center-name');
+      if (nameEl) nameEl.innerText = config.name;
+      const formatEl = document.getElementById('center-format-label');
+      if (formatEl) formatEl.innerText = `${config.gridFormat} (${config.totalCages} Jaulas)`;
+      const envEl = document.getElementById('center-env-label');
+      if (envEl) {
+        envEl.innerText = config.isFreshwater
+          ? 'Agua Dulce • Solo Red Pecera (Sin Lobera)'
+          : 'Marítimo • Red Pecera + Red Lobera';
+        envEl.className = `text-[9px] font-mono block leading-tight ${config.isFreshwater ? 'text-sky-300' : 'text-cyan-300'}`;
+      }
+      const hudCountEl = document.getElementById('hud-jornada-count');
+      if (hudCountEl) {
+        const total = Object.keys(cageVisualsMap).length || config.totalCages;
+        let inspectedCount = 0;
+        Object.keys(cageVisualsMap).forEach(cid => {
+          if (inspectedElementsSet.has(String(cid)) || inspectedElementsSet.has(`cage-${cid}`)) inspectedCount++;
+        });
+        hudCountEl.innerText = `${inspectedCount} / ${total} Inspeccionados`;
+      }
+    }
+
+    function rebuildInstallationScene(newConfig, reportsList) {
+      activeCenterConfig = newConfig;
+      if (cageGroup && scene) scene.remove(cageGroup);
+      if (mooringGroup && scene) scene.remove(mooringGroup);
+      threeMarkers = [];
+      createCages();
+      createMooringLines();
+      updateCenterHudDisplay(activeCenterConfig);
+      populateCageSelect();
+      render3DMarkers(reportsList || allReports);
+      initJornadaInspections(reportsList || allReports);
+    }
 
     // Jornada de Inspección & Color State Reflection
     let inspectedElementsSet = new Set();
@@ -441,10 +600,9 @@
       return 'Red Pecera (Ultra-Dyneema 32mm)';
     }
 
-    // Supabase config
-    const supabaseUrl = 'https://oyovjfqrvlqklmerogmz.supabase.co';
-    const supabaseAnonKey = 'sb_publishable_4EHtNqGzWqaAMECQ9LPapQ_B4b7_e90';
-    const supabaseClient = supabase.createClient(supabaseUrl, supabaseAnonKey);
+    // PocketBase config
+    const POCKETBASE_URL = 'https://pocket.servirov.cl';
+    const pbClient = typeof PocketBase !== 'undefined' ? new PocketBase(POCKETBASE_URL) : null;
 
     // Grid coordinate mapping dictionary (2x7 Layout)
     const cageCoords = {
@@ -464,333 +622,7 @@
       '114': new THREE.Vector3(-84, 8, 14)
     };
 
-    // Default static mock data for fallback
-    const initialRovReportsFallback = [
-      {
-        id: 'r-pilpilehue-today',
-        fecha: '2026-07-21',
-        nombre: 'ROTURA CRÍTICA DE MALLA JAULA 103',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Cristian Barcena Córdova (Piloto ROV)',
-        empresa: 'SERVIROV',
-        puerto: 'Cerrado',
-        redes: 'RED PECERA (Rotura crítica de malla con desgarro vertical de 1.2 metros en fondo)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-today-1',
-            jaula: '103',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Rotura de Red',
-            observacion: 'Se detecta rotura de malla pecera jaula 103 con desgarro vertical de 1.2 metros en paño de fondo (cuadrante sur).',
-            fotoUrl: '/report_pecera409.jpg',
-            profundidad: '20 metros'
-          },
-          {
-            id: 'f-today-2',
-            jaula: '105',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Lateral',
-            clasificacion: 'Biofouling pesado',
-            observacion: 'Nivel de adherencia de algas moderado-alto en cuadrante norte del paño lateral de jaula 105.',
-            fotoUrl: '/report_ins311.png',
-            profundidad: '12 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-pilpilehue-1',
-        fecha: '2026-07-20',
-        nombre: 'AUDITORÍA DE VECTORES DE ANCLAJE B2',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Cristian Barcena Córdova (Piloto ROV)',
-        empresa: 'SERVIROV',
-        puerto: 'Cerrado',
-        redes: 'LÍNEA DE ANCLAJE B2 (Tensión inusual de 148.9 kN registrada durante corriente fuerte)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-1-1',
-            jaula: '108',
-            red: 'Sistema de Fondeo (Línea de Anclaje B2)',
-            seccion: 'Fondo',
-            clasificacion: 'Sobretensión Fondeo',
-            observacion: 'Tensión máxima de 148.9 kN registrada durante oscilación de corriente en línea de anclaje B2 junto a jaula 108.',
-            fotoUrl: '/report_ins311.png',
-            profundidad: '24 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-pilpilehue-2',
-        fecha: '2026-07-19',
-        nombre: 'INSPECCIÓN DE UNIÓN DE PAÑO JAULA 101-102',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Cristian Barcena Córdova (Piloto ROV)',
-        empresa: 'SERVIROV',
-        puerto: 'Abierto',
-        redes: 'RED PECERA (Inspección rutinaria de paños en módulo 101 y costuras de unión inferior)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-2-1',
-            jaula: '101',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Inspección de cabo de unión inferior y relingas en red pecera de jaula 101 conforme sin desgarros.',
-            fotoUrl: '/report_ins301.png',
-            profundidad: '15 metros'
-          },
-          {
-            id: 'f-2-2',
-            jaula: '102',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Revisión de costuras y uniones de paños de fondo en jaula 102 sin novedades.',
-            fotoUrl: '/report_j303.png',
-            profundidad: '15 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-pilpilehue-3',
-        fecha: '2026-07-18',
-        nombre: 'MONITOREO DE INTEGRIDAD JAULA 103 Y 104',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Carlos Varas',
-        empresa: 'SERVIROV',
-        puerto: 'Cerrado',
-        redes: 'RED PECERA (Desgarro de 1.0m en cuadrante inferior sur, reparado temporalmente)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-3-1',
-            jaula: '103',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Rotura de Red',
-            observacion: 'Desgarro de 1.0m en cuadrante inferior sur de red pecera, reparado temporalmente con cabo de alta tenacidad.',
-            fotoUrl: '/report_pecera409.jpg',
-            profundidad: '20 metros'
-          },
-          {
-            id: 'f-3-2',
-            jaula: '104',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Inspección rutinaria del cabezal y paño inferior de la jaula 104 sin observaciones.',
-            fotoUrl: '/report_ins301.png',
-            profundidad: '15 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-pilpilehue-4',
-        fecha: '2026-07-17',
-        nombre: 'MONITOREO DE BIOFOULING JAULA 108',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Carlos Varas',
-        empresa: 'SERVIROV',
-        puerto: 'Cerrado',
-        redes: 'LÍNEA DE ANCLAJE (Tensión de 142.5 kN registrada en fondeo, bajo monitoreo)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-4-1',
-            jaula: '108',
-            red: 'Sistema de Fondeo (Tensor y Grillete B2)',
-            seccion: 'Fondo',
-            clasificacion: 'Sobretensión Fondeo',
-            observacion: 'Tensión de 142.5 kN registrada en fondeo y grillete de línea B2, bajo monitoreo constante.',
-            fotoUrl: '/report_ins311.png',
-            profundidad: '24 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-pilpilehue-5',
-        fecha: '2026-07-16',
-        nombre: 'AUDITORÍA DE BIOFOULING JAULA 105-106',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Hugo Díaz',
-        empresa: 'SERVIROV',
-        puerto: 'Abierto',
-        redes: 'RED PECERA (Adherencia de algas moderada en jaula 105, limpieza programada)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-5-1',
-            jaula: '105',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Lateral',
-            clasificacion: 'Biofouling pesado',
-            observacion: 'Nivel de adherencia de algas moderado en paño lateral norte, requiere limpieza programada en 5 días.',
-            fotoUrl: '/report_ins311.png',
-            profundidad: '12 metros'
-          },
-          {
-            id: 'f-5-2',
-            jaula: '106',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Inspección de fondo de red pecera en módulo 106 sin observaciones.',
-            fotoUrl: '/report_j303.png',
-            profundidad: '18 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-pilpilehue-6',
-        fecha: '2026-07-15',
-        nombre: 'AUDITORÍA DE INTEGRIDAD CABEZAL JAULA 103',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Hugo Díaz',
-        empresa: 'SERVIROV',
-        puerto: 'Cerrado',
-        redes: 'RED LOBERA (Desgaste en unión de paño este a 2m de profundidad)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-6-1',
-            jaula: '103',
-            red: 'Red Lobera Envolvente (HDPE 90mm)',
-            seccion: 'Lateral',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Desgaste menor controlado en unión de paño este a 2m de profundidad en red lobera.',
-            fotoUrl: '/report_ins301.png',
-            profundidad: '15 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-pilpilehue-7',
-        fecha: '2026-07-14',
-        nombre: 'INSPECCIÓN DE UNIÓN DE PAÑO JAULA 102',
-        jefeCentro: 'Andrés Mansilla',
-        piloto: 'Daniel Toro',
-        empresa: 'SERVIROV',
-        puerto: 'Abierto',
-        redes: 'RED PECERA (Revisión de costuras y tensores inferiores a 6m en módulo 102)',
-        centroId: 'centro-pilpilehue',
-        userEmail: 'operador@servirov.cl',
-        findings: [
-          {
-            id: 'f-7-1',
-            jaula: '102',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Revisión de costuras y tensores inferiores a 6m en red pecera conforme.',
-            fotoUrl: '/report_j303.png',
-            profundidad: '15 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-quellon-1',
-        fecha: '2026-07-14',
-        nombre: 'REVISIÓN DE BIOFOULING JAULA 403',
-        jefeCentro: 'Carlos Peña',
-        piloto: 'Cristian Barcena Córdova',
-        empresa: 'SERVIROV',
-        puerto: 'Abierto',
-        redes: 'RED PECERA (Acumulación moderada de algas en cuadrante norte)',
-        centroId: 'centro-quellon',
-        findings: [
-          {
-            id: 'f-q-1',
-            jaula: '403',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Lateral',
-            clasificacion: 'Biofouling pesado',
-            observacion: 'Acumulación moderada de algas en cuadrante norte de red pecera jaula 403.',
-            fotoUrl: '/report_ins311.png',
-            profundidad: '10 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-quellon-2',
-        fecha: '2026-07-12',
-        nombre: 'MONITOREO DE BIOMASA JAULA 401',
-        jefeCentro: 'Carlos Peña',
-        piloto: 'Carlos Varas',
-        empresa: 'SERVIROV',
-        puerto: 'Abierto',
-        redes: 'RED PECERA; RED LOBERA (Sin observaciones, comportamiento normal)',
-        centroId: 'centro-quellon',
-        findings: [
-          {
-            id: 'f-q-2',
-            jaula: '401',
-            red: 'Red Pecera y Red Lobera (Doble Malla)',
-            seccion: 'Fondo',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Comportamiento normal y mallas pecera/lobera en buen estado estructural.',
-            fotoUrl: '/report_ins301.png',
-            profundidad: '15 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-apiao-1',
-        fecha: '2026-07-14',
-        nombre: 'INSPECCIÓN DE PARCHES JAULA 303',
-        jefeCentro: 'Juan Silva',
-        piloto: 'Hugo Díaz',
-        empresa: 'SERVIROV',
-        puerto: 'Cerrado',
-        redes: 'RED PECERA (Desgarro menor de 0.5m en cuadrante este)',
-        centroId: 'centro-apiao',
-        findings: [
-          {
-            id: 'f-a-1',
-            jaula: '303',
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
-            seccion: 'Lateral',
-            clasificacion: 'Rotura de Red',
-            observacion: 'Desgarro menor de 0.5m en cuadrante este de red pecera jaula 303.',
-            fotoUrl: '/report_pecera409.jpg',
-            profundidad: '8 metros'
-          }
-        ]
-      },
-      {
-        id: 'r-apiao-2',
-        fecha: '2026-07-11',
-        nombre: 'LIMPIEZA DE MALLA JAULA 302',
-        jefeCentro: 'Juan Silva',
-        piloto: 'Daniel Toro',
-        empresa: 'SERVIROV',
-        puerto: 'Abierto',
-        redes: 'RED LOBERA (Retiro de suciedad y adherencias completo)',
-        centroId: 'centro-apiao',
-        findings: [
-          {
-            id: 'f-a-2',
-            jaula: '302',
-            red: 'Red Lobera Envolvente (HDPE 90mm)',
-            seccion: 'Fondo',
-            clasificacion: 'Sin Hallazgos',
-            observacion: 'Retiro de suciedad y adherencias completo en red lobera de jaula 302.',
-            fotoUrl: '/report_ins301.png',
-            profundidad: '12 metros'
-          }
-        ]
-      }
-    ];
+    const initialRovReportsFallback = [];
 
     function detectCageId(report) {
       const text = `${report.nombre} ${report.redes}`.toLowerCase();
@@ -1150,22 +982,22 @@
       if (!cageId) cageId = '101';
       cageId = cageId.replace('Jaula ', '').trim();
 
-      let lookupId = cageId;
-      if (cageId.startsWith('3') || cageId.startsWith('4')) {
-        lookupId = '1' + cageId.substring(1);
-      }
-      
-      const parsedNum = parseInt(lookupId, 10);
+      const cfg = activeCenterConfig || getCenterInstallationConfig(urlCenterId);
+      const totalCages = cfg.totalCages || (cfg.rows * cfg.cols);
+      const parsedNum = parseInt(cageId, 10);
       let index = 0;
-      if (!isNaN(parsedNum) && parsedNum >= 101 && parsedNum <= 114) {
-        index = parsedNum - 101;
+      if (!isNaN(parsedNum)) {
+        const modIdx = parsedNum % 100;
+        if (modIdx >= 1 && modIdx <= totalCages) {
+          index = modIdx - 1;
+        }
       }
 
-      const rows = 2;
-      const cols = 7;
-      const cageW = 22;
-      const cageD = 22;
-      const cageSpacing = 2; 
+      const rows = cfg.rows;
+      const cols = cfg.cols;
+      const cageW = cfg.cageW || 22;
+      const cageD = cfg.cageD || 22;
+      const cageSpacing = cfg.cageSpacing || 2; 
       
       const offsetX = (cols * cageW + (cols-1)*cageSpacing) / 2;
       const offsetZ = (rows * cageD + (rows-1)*cageSpacing) / 2;
@@ -1311,23 +1143,20 @@
       if (!reports || !Array.isArray(reports)) return;
 
       const urlParams = new URLSearchParams(window.location.search);
-      const urlCenterId = urlParams.get('center') || 'centro-pilpilehue';
+      const urlCenterId = urlParams.get('center') || (activeCenterConfig && activeCenterConfig.centerId) || '';
+      activeCenterConfig = activeCenterConfig || getCenterInstallationConfig(urlCenterId);
+      currentCenterId = activeCenterConfig.centerId || urlCenterId;
+      updateCenterHudDisplay(activeCenterConfig);
 
-      const centerNameMap = {
-        'centro-pilpilehue': 'Centro Pilpilehue',
-        'centro-apiao': 'Centro Apiao',
-        'centro-quellon': 'Centro Quellón'
-      };
-      if (centerNameMap[urlCenterId]) {
-        const nameEl = document.getElementById('center-name');
-        if (nameEl) nameEl.innerText = centerNameMap[urlCenterId];
-      }
+      const centerReports = reports.filter(r => !urlCenterId || !r.centroId || r.centroId === urlCenterId);
+      allReports = centerReports;
 
-      const centerReports = reports.filter(r => !r.centroId || r.centroId === urlCenterId);
+      const dateScopedReports = selectedCalendarDate
+        ? centerReports.filter(r => r.fecha === selectedCalendarDate)
+        : centerReports;
 
       // Order chronologically (oldest to newest)
-      const chronologicalReports = [...centerReports].sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
-      allReports = centerReports;
+      const chronologicalReports = [...dateScopedReports].sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
 
       // Clear old 3D markers from cageGroup
       if (typeof threeMarkers !== 'undefined' && threeMarkers.length > 0) {
@@ -1437,44 +1266,84 @@
     }
 
     async function syncReportsFromSupabase() {
+      let loadedFromServerDb = false;
       try {
-        const { data: dbReports, error } = await supabaseClient
-          .from('rov_reports')
-          .select('*')
-          .order('fecha', { ascending: false });
-
-        if (!error && dbReports && dbReports.length > 0) {
-          const freshReports = dbReports.map(r => ({
-            id: r.id,
-            fecha: r.fecha || '',
-            nombre: r.nombre || '',
-            jefeCentro: r.jefe_centro || r.jefeCentro || '',
-            piloto: r.piloto || '',
-            empresa: r.empresa || '',
-            puerto: r.puerto || 'Abierto',
-            redes: r.redes || '',
-            centroId: r.centro_id || r.centroId || '',
-            findings: r.findings || []
-          }));
-
-          // Always ensure fallback reports are merged
-          initialRovReportsFallback.forEach(def => {
-            if (!freshReports.some(r => r.id === def.id)) {
-              freshReports.push(def);
+        const srvResp = await fetch('/api/db');
+        if (srvResp.ok) {
+          const srvData = await srvResp.json();
+          const urlParams = new URLSearchParams(window.location.search);
+          const urlCenterId = urlParams.get('center') || '';
+          if (Array.isArray(srvData.centers)) {
+            try {
+              localStorage.setItem('subvision_centers', JSON.stringify(srvData.centers));
+            } catch {}
+            const nextCfg = getCenterInstallationConfig(urlCenterId, srvData.centers);
+            currentCenterId = nextCfg.centerId;
+            if (
+              nextCfg.centerId !== activeCenterConfig.centerId ||
+              nextCfg.rows !== activeCenterConfig.rows ||
+              nextCfg.cols !== activeCenterConfig.cols ||
+              nextCfg.isFreshwater !== activeCenterConfig.isFreshwater ||
+              nextCfg.name !== activeCenterConfig.name ||
+              nextCfg.gridFormat !== activeCenterConfig.gridFormat
+            ) {
+              const nextReports = Array.isArray(srvData.reports) ? srvData.reports : allReports;
+              rebuildInstallationScene(nextCfg, nextReports);
+            } else {
+              activeCenterConfig = nextCfg;
+              updateCenterHudDisplay(activeCenterConfig);
             }
-          });
-
-          // Cache locally for next instantaneous load
-          try {
-            localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(freshReports));
-          } catch {}
-
-          // Update markers seamlessly
-          render3DMarkers(freshReports);
-          initJornadaInspections(freshReports);
+          }
+          if (Array.isArray(srvData.reports)) {
+            const freshReports = [...srvData.reports];
+            const email = getActiveUserEmail();
+            try {
+              localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(freshReports));
+              localStorage.setItem(`subvision_rov_reports_${email}`, JSON.stringify(freshReports));
+            } catch {}
+            render3DMarkers(freshReports);
+            initJornadaInspections(freshReports);
+            loadedFromServerDb = true;
+          }
         }
-      } catch (dbErr) {
-        console.warn("Supabase fetch failed in 3D Viewer:", dbErr);
+      } catch (srvErr) {
+        console.warn("Server /api/db fetch note:", srvErr);
+      }
+
+      if (!loadedFromServerDb && pbClient) {
+        try {
+          const dbReports = await pbClient.collection('rov_reports').getFullList({ sort: '-fecha,-created' });
+
+          if (dbReports && dbReports.length > 0) {
+            const freshReports = dbReports.map(r => ({
+              id: r.id,
+              fecha: r.fecha || '',
+              nombre: r.nombre || '',
+              jefeCentro: r.jefe_centro || '',
+              piloto: r.piloto || '',
+              empresa: r.empresa || '',
+              puerto: r.puerto || 'Abierto',
+              redes: r.redes || '',
+              centroId: r.centro_id || '',
+              findings: Array.isArray(r.findings) ? r.findings : []
+            }));
+
+            initialRovReportsFallback.forEach(def => {
+              if (!freshReports.some(r => r.id === def.id)) {
+                freshReports.push(def);
+              }
+            });
+
+            try {
+              localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(freshReports));
+            } catch {}
+
+            render3DMarkers(freshReports);
+            initJornadaInspections(freshReports);
+          }
+        } catch (dbErr) {
+          console.warn("PocketBase fetch failed in 3D Viewer:", dbErr);
+        }
       }
 
       const params = new URLSearchParams(window.location.search);
@@ -1492,13 +1361,30 @@
     }
 
     function init() {
+      activeCenterConfig = getCenterInstallationConfig();
+      currentCenterId = activeCenterConfig.centerId;
+      updateCenterHudDisplay(activeCenterConfig);
+      const hudDateInput = document.getElementById('hud-working-date');
+      if (hudDateInput && selectedCalendarDate) {
+        hudDateInput.value = selectedCalendarDate;
+      }
+      if (isReadOnlyClientUser()) {
+        const hudAddBtn = document.getElementById('hud-btn-add-finding');
+        if (hudAddBtn) hudAddBtn.style.display = 'none';
+        const drawerAddBtn = document.getElementById('drawer-btn-add-finding');
+        if (drawerAddBtn) drawerAddBtn.style.display = 'none';
+        const toggleJornadaBtn = document.getElementById('btn-toggle-jornada');
+        if (toggleJornadaBtn) toggleJornadaBtn.style.display = 'none';
+      }
+
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0x050b18);
       scene.fog = new THREE.FogExp2(0x050b18, 0.005);
 
       camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
-      // Camera angle adjusted to match the oblique top-down screenshot perspective
-      camera.position.set(100, 90, 140);
+      // Camera angle adjusted to match the oblique top-down perspective, scaled cleanly for wider grids (e.g. 2x10, 1x8)
+      const camScale = Math.max(1, activeCenterConfig.cols / 7.5);
+      camera.position.set(100 * camScale, 90 * camScale, 140 * camScale);
 
       renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(window.devicePixelRatio);
@@ -1543,7 +1429,12 @@
 
       if (window.SubVisionMarineEngine) {
         marineEngine = window.SubVisionMarineEngine.init(scene, camera, renderer, {
-          rows: 2, cols: 7, cageW: 22, cageD: 22, cageSpacing: 2
+          rows: activeCenterConfig.rows,
+          cols: activeCenterConfig.cols,
+          cageW: activeCenterConfig.cageW,
+          cageD: activeCenterConfig.cageD,
+          cageSpacing: activeCenterConfig.cageSpacing,
+          isFreshwater: activeCenterConfig.isFreshwater
         });
       }
 
@@ -1729,12 +1620,11 @@
       allNetNodes = [];
       cageVisualsMap = {};
 
-      var urlParams = new URLSearchParams(window.location.search);
-      var urlCenterId = urlParams.get('center') || 'centro-pilpilehue';
-      currentCenterId = urlCenterId;
-      var centerCageBase = (urlCenterId === 'centro-quellon') ? 400 : ((urlCenterId === 'centro-apiao') ? 300 : 100);
+      var cfg = activeCenterConfig || getCenterInstallationConfig();
+      currentCenterId = cfg.centerId;
+      var centerCageBase = cfg.cageBase;
 
-      var rows = 2, cols = 7, cageW = 22, cageD = 22, cageSpacing = 2;
+      var rows = cfg.rows, cols = cfg.cols, cageW = cfg.cageW, cageD = cfg.cageD, cageSpacing = cfg.cageSpacing;
       var offsetX = (cols * cageW + (cols-1)*cageSpacing) / 2;
       var offsetZ = (rows * cageD + (rows-1)*cageSpacing) / 2;
 
@@ -1862,7 +1752,7 @@
             type: 'cage',
             cageId: idStr,
             name: `Jaula ${idStr}`,
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
+            red: 'Red Pecera',
             cx: cx,
             cz: cz
           };
@@ -1938,7 +1828,7 @@
             type: 'cage',
             cageId: idStr,
             name: `Jaula ${idStr}`,
-            red: 'Red Pecera (Ultra-Dyneema 32mm)',
+            red: 'Red Pecera',
             cx: cx,
             cz: cz
           };
@@ -1963,7 +1853,7 @@
               allNetNodes.push({
                 id: `node-${idStr}-sur-${cd.y}-${ox}`,
                 cageId: idStr,
-                red: 'Red Pecera (Ultra-Dyneema 32mm)',
+                red: 'Red Pecera',
                 face: 'sur',
                 seccion: (cd.y === 8.0 ? 'Flotador Sur' : (cd.y === -12.0 ? 'Fondo Sur' : 'Lateral Sur')),
                 profundidad: cd.label,
@@ -1982,7 +1872,7 @@
               allNetNodes.push({
                 id: `node-${idStr}-norte-${cd.y}-${ox}`,
                 cageId: idStr,
-                red: 'Red Pecera (Ultra-Dyneema 32mm)',
+                red: 'Red Pecera',
                 face: 'norte',
                 seccion: (cd.y === 8.0 ? 'Flotador Norte' : (cd.y === -12.0 ? 'Fondo Norte' : 'Lateral Norte')),
                 profundidad: cd.label,
@@ -2001,7 +1891,7 @@
               allNetNodes.push({
                 id: `node-${idStr}-este-${cd.y}-${oz}`,
                 cageId: idStr,
-                red: 'Red Pecera (Ultra-Dyneema 32mm)',
+                red: 'Red Pecera',
                 face: 'este',
                 seccion: (cd.y === 8.0 ? 'Flotador Este' : (cd.y === -12.0 ? 'Fondo Este' : 'Lateral Este')),
                 profundidad: cd.label,
@@ -2020,7 +1910,7 @@
               allNetNodes.push({
                 id: `node-${idStr}-oeste-${cd.y}-${oz}`,
                 cageId: idStr,
-                red: 'Red Pecera (Ultra-Dyneema 32mm)',
+                red: 'Red Pecera',
                 face: 'oeste',
                 seccion: (cd.y === 8.0 ? 'Flotador Oeste' : (cd.y === -12.0 ? 'Fondo Oeste' : 'Lateral Oeste')),
                 profundidad: cd.label,
@@ -2039,7 +1929,7 @@
               allNetNodes.push({
                 id: `node-${idStr}-fondo-${ox}-${oz}`,
                 cageId: idStr,
-                red: 'Red Pecera (Ultra-Dyneema 32mm)',
+                red: 'Red Pecera',
                 face: 'fondo',
                 seccion: 'Fondo',
                 profundidad: '20 metros',
@@ -2062,68 +1952,72 @@
       netNodeSnapper = createSnapperReticle();
       cageGroup.add(netNodeSnapper);
 
-      // LOBERIA - Wireframe envelope around entire module
-      var loberiaW = offsetX * 2 + 10;
-      var loberiaD = offsetZ * 2 + 10;
-      var loberiaH = 28;
+      // LOBERIA - Wireframe envelope around entire module (OMITIDA en centros de Agua Dulce / Lagos)
+      if (!cfg.isFreshwater) {
+        var loberiaW = offsetX * 2 + 10;
+        var loberiaD = offsetZ * 2 + 10;
+        var loberiaH = 28;
 
-      var lobGeo = new THREE.BoxGeometry(loberiaW, loberiaH, loberiaD);
-      var lobMesh = new THREE.Mesh(lobGeo, loberiaMat);
-      lobMesh.position.set(0, -6, 0);
-      cageGroup.add(lobMesh);
-      var lobEdges = new THREE.EdgesGeometry(lobGeo);
-      var lobLines = new THREE.LineSegments(lobEdges, loberiaWireMat);
-      lobLines.position.set(0, -6, 0);
-      cageGroup.add(lobLines);
+        var lobGeo = new THREE.BoxGeometry(loberiaW, loberiaH, loberiaD);
+        var lobMesh = new THREE.Mesh(lobGeo, loberiaMat);
+        lobMesh.position.set(0, -6, 0);
+        cageGroup.add(lobMesh);
+        var lobEdges = new THREE.EdgesGeometry(lobGeo);
+        var lobLines = new THREE.LineSegments(lobEdges, loberiaWireMat);
+        lobLines.position.set(0, -6, 0);
+        cageGroup.add(lobLines);
 
-      // Lobería subdivision lines
-      var lobPts = [];
-      for (var li = 1; li <= 6; li++) {
-        var lf = li/7;
-        var lvy = 8 - loberiaH*lf;
-        lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, loberiaD/2));
-        lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, -loberiaD/2));
-        lobPts.push(new THREE.Vector3(loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, loberiaD/2));
-        lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(-loberiaW/2, lvy, loberiaD/2));
-      }
-      for (var lvi = 1; lvi <= 4; lvi++) {
-        var lvf = lvi/5;
-        var lvx = -loberiaW/2 + loberiaW*lvf;
-        lobPts.push(new THREE.Vector3(lvx, 8, loberiaD/2), new THREE.Vector3(lvx, -20, loberiaD/2));
-        lobPts.push(new THREE.Vector3(lvx, 8, -loberiaD/2), new THREE.Vector3(lvx, -20, -loberiaD/2));
-      }
-      for (var lhi = 1; lhi <= 2; lhi++) {
-        var lhf = lhi/3;
-        var lhz = -loberiaD/2 + loberiaD*lhf;
-        lobPts.push(new THREE.Vector3(loberiaW/2, 8, lhz), new THREE.Vector3(loberiaW/2, -20, lhz));
-        lobPts.push(new THREE.Vector3(-loberiaW/2, 8, lhz), new THREE.Vector3(-loberiaW/2, -20, lhz));
-      }
-      var lobSubGeo = new THREE.BufferGeometry().setFromPoints(lobPts);
-      cageGroup.add(new THREE.LineSegments(lobSubGeo, loberiaWireMat));
+        // Lobería subdivision lines
+        var lobPts = [];
+        for (var li = 1; li <= 6; li++) {
+          var lf = li/7;
+          var lvy = 8 - loberiaH*lf;
+          lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, loberiaD/2));
+          lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, -loberiaD/2));
+          lobPts.push(new THREE.Vector3(loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, loberiaD/2));
+          lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(-loberiaW/2, lvy, loberiaD/2));
+        }
+        for (var lvi = 1; lvi <= 4; lvi++) {
+          var lvf = lvi/5;
+          var lvx = -loberiaW/2 + loberiaW*lvf;
+          lobPts.push(new THREE.Vector3(lvx, 8, loberiaD/2), new THREE.Vector3(lvx, -20, loberiaD/2));
+          lobPts.push(new THREE.Vector3(lvx, 8, -loberiaD/2), new THREE.Vector3(lvx, -20, -loberiaD/2));
+        }
+        for (var lhi = 1; lhi <= 2; lhi++) {
+          var lhf = lhi/3;
+          var lhz = -loberiaD/2 + loberiaD*lhf;
+          lobPts.push(new THREE.Vector3(loberiaW/2, 8, lhz), new THREE.Vector3(loberiaW/2, -20, lhz));
+          lobPts.push(new THREE.Vector3(-loberiaW/2, 8, lhz), new THREE.Vector3(-loberiaW/2, -20, lhz));
+        }
+        var lobSubGeo = new THREE.BufferGeometry().setFromPoints(lobPts);
+        cageGroup.add(new THREE.LineSegments(lobSubGeo, loberiaWireMat));
 
-      // Red weights around lobería bottom
-      for (var lwx = -loberiaW/2; lwx <= loberiaW/2; lwx += 4) {
-        var w1 = new THREE.Mesh(weightGeo, weightMat); w1.position.set(lwx, -20, -loberiaD/2); cageGroup.add(w1);
-        var w2 = new THREE.Mesh(weightGeo, weightMat); w2.position.set(lwx, -20, loberiaD/2); cageGroup.add(w2);
-        w1.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-        w2.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-        interactiveStructureMeshes.push(w1, w2);
-      }
-      for (var lwz = -loberiaD/2 + 4; lwz < loberiaD/2; lwz += 4) {
-        var w3 = new THREE.Mesh(weightGeo, weightMat); w3.position.set(-loberiaW/2, -20, lwz); cageGroup.add(w3);
-        var w4 = new THREE.Mesh(weightGeo, weightMat); w4.position.set(loberiaW/2, -20, lwz); cageGroup.add(w4);
-        w3.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-        w4.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-        interactiveStructureMeshes.push(w3, w4);
+        // Red weights around lobería bottom
+        for (var lwx = -loberiaW/2; lwx <= loberiaW/2; lwx += 4) {
+          var w1 = new THREE.Mesh(weightGeo, weightMat); w1.position.set(lwx, -20, -loberiaD/2); cageGroup.add(w1);
+          var w2 = new THREE.Mesh(weightGeo, weightMat); w2.position.set(lwx, -20, loberiaD/2); cageGroup.add(w2);
+          w1.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+          w2.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+          interactiveStructureMeshes.push(w1, w2);
+        }
+        for (var lwz = -loberiaD/2 + 4; lwz < loberiaD/2; lwz += 4) {
+          var w3 = new THREE.Mesh(weightGeo, weightMat); w3.position.set(-loberiaW/2, -20, lwz); cageGroup.add(w3);
+          var w4 = new THREE.Mesh(weightGeo, weightMat); w4.position.set(loberiaW/2, -20, lwz); cageGroup.add(w4);
+          w3.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+          w4.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+          interactiveStructureMeshes.push(w3, w4);
+        }
       }
 
       scene.add(cageGroup);
     }
 
     function createMooringLines() {
+      mooringGroup = new THREE.Group();
       mooringLinesVisualMap = {};
       var gridY = -50;
-      var rows = 2, cols = 7, cageW = 22, cageD = 22, cageSpacing = 2;
+      var cfg = activeCenterConfig || getCenterInstallationConfig();
+      var rows = cfg.rows, cols = cfg.cols, cageW = cfg.cageW, cageD = cfg.cageD, cageSpacing = cfg.cageSpacing;
       var offsetX = (cols * cageW + (cols-1)*cageSpacing) / 2;
       var offsetZ = (rows * cageD + (rows-1)*cageSpacing) / 2;
 
@@ -2199,10 +2093,10 @@
           red: 'Sistema de Fondeo / Línea de Anclaje'
         };
         interactiveStructureMeshes.push(anchor);
-        scene.add(anchor);
+        mooringGroup.add(anchor);
         var aedg = new THREE.LineSegments(anchorEdgesGeo, anchorEdgeMat);
         aedg.position.copy(apos);
-        scene.add(aedg);
+        mooringGroup.add(aedg);
       });
 
       // Render poles with tripods, cones, floats, and cables
@@ -2239,7 +2133,7 @@
 
 
         pg.position.copy(ppos);
-        scene.add(pg);
+        mooringGroup.add(pg);
 
         // Cables
         var clX = Math.max(-offsetX, Math.min(offsetX, ppos.x));
@@ -2251,14 +2145,14 @@
         // Instance cable materials per line to support dynamic selection and inspection colors
         var thisBlackCableMat = new THREE.LineBasicMaterial({ color: 0x111111, linewidth: 2 });
         var cable1 = new THREE.Line(new THREE.BufferGeometry().setFromPoints([wkPt, pTop]), thisBlackCableMat);
-        scene.add(cable1);
+        mooringGroup.add(cable1);
 
         var cable2 = null;
         var thisGrayCableMat = null;
         if (pidx < anchorPositions.length) {
           thisGrayCableMat = new THREE.LineBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.7, linewidth: 2 });
           cable2 = new THREE.Line(new THREE.BufferGeometry().setFromPoints([pTop, anchorPositions[pidx]]), thisGrayCableMat);
-          scene.add(cable2);
+          mooringGroup.add(cable2);
         }
 
         var lineLetter = String.fromCharCode(65 + Math.floor(pidx / 6));
@@ -2288,7 +2182,7 @@
           cx: ppos.x,
           cz: ppos.z
         };
-        scene.add(hitTube);
+        mooringGroup.add(hitTube);
         interactiveStructureMeshes.push(hitTube);
 
         mooringLinesVisualMap[lineId] = {
@@ -2299,14 +2193,17 @@
         };
       });
 
-      // Seabed grid lines
+      // Seabed grid lines (scaled proportionally if wide grid such as 2x10)
+      var seaHalfX = Math.max(140, Math.ceil((offsetX + 95) / 20) * 20);
+      var seaHalfZ = Math.max(110, Math.ceil((offsetZ + 95) / 20) * 20);
       var seaLineMat = new THREE.LineBasicMaterial({ color: 0x333333, transparent: true, opacity: 0.3 });
-      for (var sgx = -140; sgx <= 140; sgx += 20) {
-        scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sgx, gridY, -110), new THREE.Vector3(sgx, gridY, 110)]), seaLineMat));
+      for (var sgx = -seaHalfX; sgx <= seaHalfX; sgx += 20) {
+        mooringGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sgx, gridY, -seaHalfZ), new THREE.Vector3(sgx, gridY, seaHalfZ)]), seaLineMat));
       }
-      for (var sgz = -110; sgz <= 110; sgz += 20) {
-        scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-140, gridY, sgz), new THREE.Vector3(140, gridY, sgz)]), seaLineMat));
+      for (var sgz = -seaHalfZ; sgz <= seaHalfZ; sgz += 20) {
+        mooringGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-seaHalfX, gridY, sgz), new THREE.Vector3(seaHalfX, gridY, sgz)]), seaLineMat));
       }
+      scene.add(mooringGroup);
     }
 
     function onPointerMove(event) {
@@ -2680,9 +2577,10 @@
         }
       } catch (e) {}
 
-      // 2. Pre-cargar jaulas que ya tengan reportes o hallazgos registrados
+      // 2. Pre-cargar jaulas que ya tengan reportes o hallazgos registrados (filtrados por fecha si hay una seleccionada)
       if (reports && Array.isArray(reports)) {
-        reports.forEach(r => {
+        const scoped = selectedCalendarDate ? reports.filter(r => r.fecha === selectedCalendarDate) : reports;
+        scoped.forEach(r => {
           const cid = detectCageId(r);
           if (cid) {
             inspectedElementsSet.add(cid.replace('Jaula ', '').trim());
@@ -2699,6 +2597,7 @@
     }
 
     function toggleCurrentElementJornada() {
+      if (isReadOnlyClientUser()) return;
       const targetId = activeSelectedCageId ? String(activeSelectedCageId) : (activeSelectedLineId || null);
       if (!targetId) return;
 
@@ -2817,7 +2716,7 @@
       }
 
       // 3. Actualizar contador en el HUD
-      const totalCages = Object.keys(cageVisualsMap).length || 14;
+      const totalCages = Object.keys(cageVisualsMap).length || (activeCenterConfig ? activeCenterConfig.totalCages : 14);
       let inspectedCount = 0;
       Object.keys(cageVisualsMap).forEach(cid => {
         if (inspectedElementsSet.has(String(cid)) || inspectedElementsSet.has(`cage-${cid}`)) inspectedCount++;
@@ -2831,69 +2730,59 @@
     function openDrawerForMooringLine(udata, hitPoint) {
       document.getElementById('drawer-title').innerText = `${udata.name}`;
       const subtitleEl = document.getElementById('drawer-subtitle');
-      if (subtitleEl) subtitleEl.innerText = `Sistema de Fondeo y Anclajes • Servirov`;
+      if (subtitleEl) subtitleEl.innerText = `Sistema de Fondeo y Anclajes`;
 
       document.getElementById('field-jaula').innerText = `${udata.code}`;
-      document.getElementById('field-red').innerText = udata.red;
-      document.getElementById('field-seccion').innerText = 'Línea de Amarre / Cabo Fondeo';
-      document.getElementById('field-profundidad').innerText = udata.depth || '50 metros';
+      document.getElementById('field-red').innerText = udata.red || 'Sistema de Fondeo';
+      document.getElementById('field-seccion').innerText = 'Línea de Fondeo';
+      document.getElementById('field-profundidad').innerText = 'Sin registro';
 
-      document.getElementById('field-ref1').innerText = 'Boya Cilíndrica';
+      document.getElementById('field-ref1').innerText = 'Boya';
       document.getElementById('field-ref2').innerText = 'Muerto de Anclaje';
 
       const isInspected = inspectedElementsSet.has(udata.lineId);
 
       const clasifEl = document.getElementById('field-clasificacion');
       if (clasifEl) {
-        clasifEl.innerText = isInspected ? 'Línea Inspeccionada en Jornada' : 'Monitoreo de Tensión Fondeo';
-        clasifEl.className = `font-black text-xs block ${isInspected ? 'text-emerald-300' : 'text-cyan-300'}`;
+        clasifEl.innerText = isInspected ? 'Inspeccionada en Jornada' : 'Sin Inspección Registrada';
+        clasifEl.className = `font-black text-xs block ${isInspected ? 'text-emerald-300' : 'text-slate-300'}`;
       }
 
       const obsEl = document.getElementById('field-observacion');
-      if (obsEl) obsEl.innerText = `Línea de fondeo ${udata.code}. Tensión estructural registrada en ${udata.tension}. Cabos tensores, grilletes y anclaje al fondo marino sin desplazamiento anómalo.`;
+      if (obsEl) obsEl.innerText = isInspected
+        ? `Línea ${udata.code} marcada como inspeccionada en la jornada.`
+        : `No existen hallazgos ni mediciones registradas para ${udata.code}.`;
 
       const estadoTextEl = document.getElementById('field-estado-text');
-      if (estadoTextEl) estadoTextEl.innerText = isInspected ? 'Inspeccionada Conforme' : 'Tensión Nominal';
+      if (estadoTextEl) estadoTextEl.innerText = isInspected ? 'Inspeccionada' : 'Pendiente';
 
       const anomalyBox = document.getElementById('anomaly-highlight-box');
       if (anomalyBox) {
-        anomalyBox.className = `p-3 rounded-xl border space-y-1 ${isInspected ? 'border-emerald-500/40 bg-emerald-950/25' : 'border-cyan-500/30 bg-cyan-950/20'}`;
+        anomalyBox.className = `p-3 rounded-xl border space-y-1 ${isInspected ? 'border-emerald-500/40 bg-emerald-950/25' : 'border-slate-700/60 bg-slate-900/40'}`;
       }
 
-      currentHeroPhotoUrl = '/report_ins311.png';
-      const heroPhotoEl = document.getElementById('field-hero-photo');
-      if (heroPhotoEl) heroPhotoEl.src = currentHeroPhotoUrl;
+      setHeroPhoto('');
 
       const osdDateEl = document.getElementById('field-osd-date');
-      if (osdDateEl) osdDateEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isInspected ? 'bg-emerald-400' : 'bg-cyan-400'}"></span> REC • FONDEO ROV`;
+      if (osdDateEl) osdDateEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isInspected ? 'bg-emerald-400' : 'bg-slate-500'}"></span> ${selectedCalendarDate || 'SIN FECHA'}`;
 
       const osdCoordsEl = document.getElementById('field-osd-coords');
-      if (osdCoordsEl) osdCoordsEl.innerText = `${udata.code} • 50M FONDO`;
+      if (osdCoordsEl) osdCoordsEl.innerText = `${udata.code}`;
 
       const pilotoEl = document.getElementById('field-piloto');
-      if (pilotoEl) pilotoEl.innerText = '👨‍✈️ Piloto ROV: Cristian Barcena Córdova';
+      if (pilotoEl) pilotoEl.innerText = `👨‍✈️ Piloto ROV: ${getActiveUserName() || 'Sin asignar'}`;
 
       const badgeEl = document.getElementById('field-estado-badge');
       if (badgeEl) {
-        badgeEl.innerText = isInspected ? 'Inspeccionado' : 'Conforme';
-        badgeEl.className = 'px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border leading-none bg-cyan-500/20 text-cyan-300 border-cyan-500/40';
+        badgeEl.innerText = isInspected ? 'Inspeccionado' : 'Pendiente';
+        badgeEl.className = 'px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border leading-none bg-slate-700/40 text-slate-300 border-slate-600/40';
       }
 
       const contentEl = document.getElementById('drawer-content');
       if (contentEl) {
         contentEl.innerHTML = `
-          <div class="p-3.5 rounded-xl border border-cyan-500/20 bg-[#0c1a36]/60 backdrop-blur-md space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-white text-[11px] uppercase">${udata.code} • Telemetría</span>
-              <span class="px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${isInspected ? 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/30' : 'text-cyan-400 bg-cyan-500/10 border border-cyan-500/30'}">${isInspected ? 'Inspeccionada' : 'Nominal'}</span>
-            </div>
-            <p class="text-slate-300 text-[10.5px] leading-relaxed">
-              Tracción de la línea de fondeo verificada dentro de parámetros seguros. Tensión de trabajo calculada: <strong>${udata.tension}</strong>.
-            </p>
-            <div class="grid grid-cols-2 gap-1.5 text-[8px] text-slate-400 font-mono pt-1 border-t border-cyan-500/10">
-              <div>Tensión: <strong>${udata.tension}</strong></div>
-              <div>Cota de Fondo: <strong>-50m</strong></div>
-            </div>
+          <div class="p-3.5 rounded-xl border border-slate-700/50 bg-[#0c1a36]/40 text-slate-400 text-[11px]">
+            Sin hallazgos registrados para <strong>${udata.code}</strong> en esta fecha.
           </div>
         `;
       }
@@ -2906,13 +2795,13 @@
 
     function openDrawerForStructureClick(udata, hitPoint) {
       const cageId = udata.cageId || '101';
-      const redName = udata.red || 'Red Pecera (Ultra-Dyneema 32mm)';
+      const redName = (udata.red || 'Red Pecera').replace(/\s*\(Ultra-Dyneema 32mm\)/i, '');
       
       let seccion = 'Lateral';
-      let depth = '12 metros';
+      let depth = 'Sin registro';
       if (hitPoint) {
-        if (hitPoint.y < -10) { seccion = 'Fondo'; depth = '20 metros'; }
-        else if (hitPoint.y > 6) { seccion = 'Flotador / Superficie'; depth = '2 metros'; }
+        if (hitPoint.y < -10) { seccion = 'Fondo'; }
+        else if (hitPoint.y > 6) { seccion = 'Flotador / Superficie'; }
       }
 
       activeReportId = null;
@@ -2920,74 +2809,64 @@
 
       document.getElementById('drawer-title').innerText = `Estructura: Jaula ${cageId}`;
       const subtitleEl = document.getElementById('drawer-subtitle');
-      if (subtitleEl) subtitleEl.innerText = `Inspección de Integridad Estructural ROV`;
+      if (subtitleEl) subtitleEl.innerText = `Detalle de Estructura`;
 
       document.getElementById('field-jaula').innerText = `Jaula ${cageId}`;
       document.getElementById('field-red').innerText = redName;
       document.getElementById('field-seccion').innerText = seccion;
       document.getElementById('field-profundidad').innerText = depth;
 
+      const minCage = (activeCenterConfig ? activeCenterConfig.cageBase + 1 : 101);
+      const maxCage = (activeCenterConfig ? activeCenterConfig.cageBase + (activeCenterConfig.totalCages || 14) : 114);
       let ref1 = '-';
       let ref2 = '-';
       const parsed = parseInt(cageId);
       if (!isNaN(parsed)) {
-        ref1 = `Jaula ${parsed - 1}`;
-        ref2 = `Jaula ${parsed + 1}`;
+        if (parsed - 1 >= minCage) ref1 = `Jaula ${parsed - 1}`;
+        if (parsed + 1 <= maxCage) ref2 = `Jaula ${parsed + 1}`;
       }
       document.getElementById('field-ref1').innerText = ref1;
-      document.getElementById('field-ref2').innerText = (ref2 !== 'Jaula 115' && ref2 !== 'Jaula 315' && ref2 !== 'Jaula 415') ? ref2 : '-';
+      document.getElementById('field-ref2').innerText = ref2;
 
       const clasifEl = document.getElementById('field-clasificacion');
       if (clasifEl) {
-        clasifEl.innerText = 'Sin Hallazgos / En Norma';
-        clasifEl.className = 'font-black text-xs block text-emerald-300';
+        clasifEl.innerText = 'Sin Inspección Registrada';
+        clasifEl.className = 'font-black text-xs block text-slate-300';
       }
 
       const obsEl = document.getElementById('field-observacion');
-      if (obsEl) obsEl.innerText = `Inspección visual de ${redName} en Jaula ${cageId}. Paño tensado correctamente, relingas y cabos de unión conformes sin roturas ni adherencia excesiva de biofouling.`;
+      if (obsEl) obsEl.innerText = `No hay hallazgos registrados para Jaula ${cageId} en la fecha seleccionada.`;
 
       const estadoTextEl = document.getElementById('field-estado-text');
-      if (estadoTextEl) estadoTextEl.innerText = 'Estructura Conforme';
+      if (estadoTextEl) estadoTextEl.innerText = 'Pendiente';
 
       const anomalyBox = document.getElementById('anomaly-highlight-box');
       if (anomalyBox) {
-        anomalyBox.className = 'p-3 rounded-xl border space-y-1 border-emerald-500/30 bg-emerald-950/20';
+        anomalyBox.className = 'p-3 rounded-xl border space-y-1 border-slate-700/60 bg-slate-900/40';
       }
 
-      currentHeroPhotoUrl = '/report_ins301.png';
-      const heroPhotoEl = document.getElementById('field-hero-photo');
-      if (heroPhotoEl) heroPhotoEl.src = currentHeroPhotoUrl;
+      setHeroPhoto('');
 
       const osdDateEl = document.getElementById('field-osd-date');
-      if (osdDateEl) osdDateEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> REC • EN NORMA`;
+      if (osdDateEl) osdDateEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> ${selectedCalendarDate || 'SIN FECHA'}`;
 
       const osdCoordsEl = document.getElementById('field-osd-coords');
-      if (osdCoordsEl) osdCoordsEl.innerText = `JAULA ${cageId} • ${depth.toUpperCase()}`;
+      if (osdCoordsEl) osdCoordsEl.innerText = `JAULA ${cageId}`;
 
       const pilotoEl = document.getElementById('field-piloto');
-      if (pilotoEl) pilotoEl.innerText = '👨‍✈️ Piloto ROV: Cristian Barcena Córdova';
+      if (pilotoEl) pilotoEl.innerText = `👨‍✈️ Piloto ROV: ${getActiveUserName() || 'Sin asignar'}`;
 
       const badgeEl = document.getElementById('field-estado-badge');
       if (badgeEl) {
-        badgeEl.innerText = 'Abierto';
-        badgeEl.className = 'px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border leading-none bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+        badgeEl.innerText = 'Sin Registro';
+        badgeEl.className = 'px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border leading-none bg-slate-700/40 text-slate-300 border-slate-600/40';
       }
 
       const contentEl = document.getElementById('drawer-content');
       if (contentEl) {
         contentEl.innerHTML = `
-          <div class="p-3.5 rounded-xl border border-cyan-500/20 bg-[#0c1a36]/60 backdrop-blur-md space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-white text-[11px] uppercase">Módulo ${cageId} • Inspección Conforme</span>
-              <span class="px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">Óptimo</span>
-            </div>
-            <p class="text-slate-300 text-[10.5px] leading-relaxed">
-              Malla sin desgarros ni aperturas. Limpieza y tensionamiento adecuados en cuadrantes norte, sur, este y oeste.
-            </p>
-            <div class="grid grid-cols-2 gap-1.5 text-[8px] text-slate-400 font-mono pt-1 border-t border-cyan-500/10">
-              <div>Red: <strong>${redName}</strong></div>
-              <div>Cota: <strong>${depth}</strong></div>
-            </div>
+          <div class="p-3.5 rounded-xl border border-slate-700/50 bg-[#0c1a36]/40 text-slate-400 text-[11px]">
+            Sin hallazgos registrados para <strong>Jaula ${cageId}</strong>. Usa <strong>➕ Hallazgo</strong> para ingresar una inspección.
           </div>
         `;
       }
@@ -3133,16 +3012,11 @@
         badgeEl.className = `px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border leading-none ${statusBadgeStyle}`;
       }
 
-      // Safe fallback photo without ReferenceError
-      const fallbackPhoto = report.redes.toLowerCase().includes('rotura') ? '/report_pecera409.jpg' : (report.redes.toLowerCase().includes('tensión') ? '/report_ins311.png' : '/report_ins301.png');
-      currentHeroPhotoUrl = (targetFinding && targetFinding.fotoUrl) ? targetFinding.fotoUrl : fallbackPhoto;
-
-      const heroPhotoEl = document.getElementById('field-hero-photo');
-      if (heroPhotoEl) heroPhotoEl.src = currentHeroPhotoUrl;
+      setHeroPhoto((targetFinding && targetFinding.fotoUrl) ? targetFinding.fotoUrl : '');
 
       const osdDateEl = document.getElementById('field-osd-date');
       if (osdDateEl) {
-        osdDateEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${clasificacion === 'Rotura de Red' ? 'bg-red-500 animate-pulse' : 'bg-emerald-400'}"></span> REC • ${report.fecha || '2026-07-21'}`;
+        osdDateEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${clasificacion === 'Rotura de Red' ? 'bg-red-500 animate-pulse' : 'bg-emerald-400'}"></span> REC • ${report.fecha || 'Sin fecha'}`;
       }
 
       const osdCoordsEl = document.getElementById('field-osd-coords');
@@ -3152,7 +3026,7 @@
 
       const pilotoEl = document.getElementById('field-piloto');
       if (pilotoEl) {
-        pilotoEl.innerText = `👨‍✈️ Piloto ROV: ${report.piloto || 'Cristian Barcena Córdova'}`;
+        pilotoEl.innerText = `👨‍✈️ Piloto ROV: ${report.piloto || 'Sin asignar'}`;
       }
 
       const reportFindings = (report.findings && report.findings.length > 0) ? report.findings : [
@@ -3163,7 +3037,7 @@
           seccion: seccion,
           clasificacion: clasificacion,
           observacion: report.redes || report.nombre,
-          fotoUrl: fallbackPhoto,
+          fotoUrl: '',
           profundidad: depth
         }
       ];
@@ -3185,13 +3059,9 @@
         let waBtn = '';
         if (isRed) {
           waBtn = `
-            <button onclick="triggerVisorWhatsAppAlert('${report.nombre.replace(/'/g, "\\'")}', '${f.jaula}')" 
-              style="width:100%;margin-top:8px;padding:8px 12px;background:#22c55e;color:#0b1124;font-weight:800;font-size:10px;border-radius:8px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:background 0.2s;"
-              onmouseenter="this.style.background='#16a34a'"
-              onmouseleave="this.style.background='#22c55e'">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" style="display:inline-block;vertical-align:middle;"><path d="M12.012 2c-5.506 0-9.989 4.478-9.99 9.984a9.96 9.96 0 001.37 5.054L2 22l5.12-1.335a9.97 9.97 0 004.887 1.281c5.507 0 9.99-4.478 9.99-9.986 0-5.507-4.483-9.96-9.985-9.96zm5.836 14.199c-.247.694-1.43 1.282-1.954 1.341-.497.058-.996.248-3.15-.634-2.613-1.07-4.282-3.724-4.413-3.899-.133-.174-1.077-1.428-1.077-2.723 0-1.296.677-1.933.918-2.193.243-.26.529-.323.705-.323.176 0 .353.002.507.01.161.008.375-.062.588.448.219.529.749 1.83.813 1.963.064.133.107.289.019.464-.088.176-.133.289-.265.441-.133.152-.278.339-.397.457-.133.133-.272.278-.117.544.156.265.69 1.135 1.48 1.838.79.703 1.455.92 1.662 1.026.208.107.329.088.452-.053.123-.142.53-.615.672-.824.143-.21.284-.176.478-.104.195.072 1.238.584 1.45.69.213.107.354.161.408.251.054.09.054.524-.193 1.218z"/></svg>
-              <span>Enviar alerta a WhatsApp</span>
-            </button>
+            <div style="width:100%;margin-top:8px;padding:7px 12px;background:rgba(148,163,184,0.12);color:#94a3b8;font-weight:700;font-size:10px;border-radius:8px;border:1px solid rgba(148,163,184,0.2);text-align:center;">
+              Alertas WhatsApp (Pronto)
+            </div>
           `;
         }
 
@@ -3226,10 +3096,11 @@
                 </div>
               </div>
               
+              ${f.fotoUrl ? `
               <div class="relative group rounded-lg overflow-hidden bg-black/40 w-[80px] aspect-video cursor-pointer border ${isRed ? 'border-red-500/50' : 'border-white/10'}" onclick="openFullscreenMedia('${f.fotoUrl}', 'image')">
                 <img src="${f.fotoUrl}" class="w-full h-full object-cover" />
                 <span class="absolute bottom-0.5 left-1 bg-black/75 text-[5px] text-white px-1 rounded font-mono">${f.clasificacion === 'Rotura de Red' ? 'rotura' : 'inspección'}</span>
-              </div>
+              </div>` : ''}
             </div>
             ${waBtn}
           </div>
@@ -3279,7 +3150,27 @@
       }
     }
 
-    let selectedCalendarDate = null;
+    let selectedCalendarDate = getTodayIsoDate();
+
+    function syncWorkingDateUI() {
+      const hudDateInput = document.getElementById('hud-working-date');
+      if (hudDateInput) {
+        hudDateInput.value = selectedCalendarDate || '';
+      }
+    }
+
+    function onHudDateChange(dateStr) {
+      selectedCalendarDate = dateStr || null;
+      if (selectedCalendarDate) {
+        const [y, m] = selectedCalendarDate.split('-').map(Number);
+        if (y && m) calendarViewDate = new Date(y, m - 1, 1);
+      }
+      render3DMarkers(allReports);
+      initJornadaInspections(allReports);
+      updateCenterHudDisplay(activeCenterConfig);
+      renderMiniCalendarGrid();
+      renderFindingsCalendarList(activeReportId, selectedCalendarDate);
+    }
 
     function changeCalendarMonth(offset) {
       calendarViewDate.setMonth(calendarViewDate.getMonth() + offset);
@@ -3288,6 +3179,10 @@
 
     function clearCalendarFilter() {
       selectedCalendarDate = null;
+      syncWorkingDateUI();
+      render3DMarkers(allReports);
+      initJornadaInspections(allReports);
+      updateCenterHudDisplay(activeCenterConfig);
       renderMiniCalendarGrid();
       renderFindingsCalendarList(activeReportId, null);
     }
@@ -3304,6 +3199,10 @@
         selectedCalendarDate = dateStr;
       }
       
+      syncWorkingDateUI();
+      render3DMarkers(allReports);
+      initJornadaInspections(allReports);
+      updateCenterHudDisplay(activeCenterConfig);
       renderMiniCalendarGrid();
       renderFindingsCalendarList(activeReportId, selectedCalendarDate);
     }
@@ -3474,13 +3373,27 @@
     }
 
     function openFirstOrCalendarDrawer() {
-      if (allReports && allReports.length > 0) {
-        if (!activeReportId) {
-          const firstFindingId = (allReports[0].findings && allReports[0].findings[0]) ? allReports[0].findings[0].id : null;
-          openDrawerForReport(allReports[0].id, firstFindingId);
-        } else {
-          document.getElementById('drawer').classList.remove('translate-x-full');
+      const dateReports = selectedCalendarDate
+        ? allReports.filter(r => r.fecha === selectedCalendarDate)
+        : allReports;
+
+      if (dateReports && dateReports.length > 0) {
+        const firstReport = dateReports[0];
+        const firstFindingId = (firstReport.findings && firstReport.findings[0]) ? firstReport.findings[0].id : null;
+        openDrawerForReport(firstReport.id, firstFindingId);
+      } else {
+        const titleEl = document.getElementById('drawer-title');
+        if (titleEl) titleEl.innerText = `Informes del Centro`;
+        const subEl = document.getElementById('drawer-subtitle');
+        if (subEl) subEl.innerText = selectedCalendarDate ? `Fecha seleccionada: ${selectedCalendarDate}` : 'Todas las fechas';
+        const contentEl = document.getElementById('drawer-content');
+        if (contentEl) {
+          contentEl.innerHTML = `<div class="p-4 rounded-xl bg-slate-900/70 border border-cyan-500/20 text-center text-slate-400 text-xs">No hay hallazgos registrados para ${selectedCalendarDate || 'este centro'}. Haz clic en <strong>➕ Registrar Hallazgo</strong> para crear el informe del día.</div>`;
         }
+        renderMiniCalendarGrid();
+        renderFindingsCalendarList(null, selectedCalendarDate);
+        const drawerEl = document.getElementById('drawer');
+        if (drawerEl) drawerEl.classList.remove('translate-x-full');
       }
     }
 
@@ -3741,25 +3654,47 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
     function getActiveUserEmail() {
       const savedUser = localStorage.getItem('subvision_current_user');
-      let email = 'operador@servirov.cl';
+      let email = '';
       if (savedUser) {
         try {
-          email = JSON.parse(savedUser).email;
+          email = JSON.parse(savedUser).email || '';
         } catch {}
       }
       return email;
+    }
+
+    function getActiveUserName() {
+      const savedUser = localStorage.getItem('subvision_current_user');
+      let name = '';
+      if (savedUser) {
+        try {
+          name = JSON.parse(savedUser).name || '';
+        } catch {}
+      }
+      return name;
+    }
+
+    function isReadOnlyClientUser() {
+      const savedUser = localStorage.getItem('subvision_current_user');
+      if (!savedUser) return false;
+      try {
+        const u = JSON.parse(savedUser);
+        return u && u.role === 'Cliente';
+      } catch {
+        return false;
+      }
     }
 
     function populateCageSelect(selectedCageId) {
       const select = document.getElementById('form-finding-jaula');
       if (!select) return;
 
-      const urlParams = new URLSearchParams(window.location.search);
-      const urlCenterId = urlParams.get('center') || 'centro-pilpilehue';
-      const centerCageBase = (urlCenterId === 'centro-quellon') ? 400 : ((urlCenterId === 'centro-apiao') ? 300 : 100);
+      const cfg = activeCenterConfig || getCenterInstallationConfig();
+      const centerCageBase = cfg.cageBase;
+      const totalCages = cfg.totalCages || 14;
 
       select.innerHTML = '';
-      for (let i = 1; i <= 14; i++) {
+      for (let i = 1; i <= totalCages; i++) {
         const cageNum = (centerCageBase + i).toString();
         const opt = document.createElement('option');
         opt.value = cageNum;
@@ -3776,6 +3711,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
     }
 
     function openAddFindingModalAtNode(node) {
+      if (isReadOnlyClientUser()) return;
       activeFindingNode = node;
       const modal = document.getElementById('add-finding-modal');
       if (!modal) return;
@@ -3794,7 +3730,13 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
       const dateInput = document.getElementById('form-finding-date');
       if (dateInput) {
-        dateInput.value = '2026-07-21';
+        dateInput.value = selectedCalendarDate || getTodayIsoDate();
+      }
+
+      const pilotoInput = document.getElementById('form-finding-piloto');
+      if (pilotoInput) {
+        const activeName = getActiveUserName();
+        if (activeName) pilotoInput.value = activeName;
       }
 
       const descInput = document.getElementById('form-finding-observacion');
@@ -3839,18 +3781,20 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       if (!file) return;
 
       const reader = new FileReader();
-      reader.onload = function(e) {
-        uploadedFindingPhotoDataUrl = e.target.result;
+      reader.onload = async function(e) {
+        const rawDataUrl = e.target.result;
+        uploadedFindingPhotoDataUrl = rawDataUrl;
+
         const previewContainer = document.getElementById('form-finding-file-preview');
         if (previewContainer) {
           previewContainer.innerHTML = `
             <div class="relative group rounded-lg overflow-hidden border border-cyan-500/40 bg-slate-900/80 p-1.5 flex items-center gap-3">
-              <img src="${uploadedFindingPhotoDataUrl}" class="w-14 h-14 object-cover rounded-md border border-cyan-500/30 flex-shrink-0" />
+              <img src="${rawDataUrl}" class="w-14 h-14 object-cover rounded-md border border-cyan-500/30 flex-shrink-0" />
               <div class="flex-1 min-w-0 text-[10px]">
                 <div class="font-bold text-cyan-300 truncate">${file.name}</div>
-                <div class="text-slate-400 font-mono">${(file.size / 1024).toFixed(1)} KB • Fotografía Piloto</div>
-                <div class="text-emerald-400 font-bold mt-0.5 flex items-center gap-1">
-                  <span>✓</span> Foto ROV lista para registrar
+                <div class="text-slate-400 font-mono">${(file.size / 1024).toFixed(1)} KB • Subiendo al servidor...</div>
+                <div id="visor-photo-upload-status" class="text-cyan-400 font-bold mt-0.5 flex items-center gap-1">
+                  <span>⏳</span> Almacenando imagen real...
                 </div>
               </div>
               <button type="button" onclick="clearUploadedFindingPhoto()" class="text-red-400 hover:text-red-300 p-1 mr-1 border-none bg-transparent cursor-pointer" title="Eliminar foto">
@@ -3859,6 +3803,30 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
             </div>
           `;
           previewContainer.classList.remove('hidden');
+        }
+
+        try {
+          const uploadResp = await fetch('/api/upload-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              dataUrl: rawDataUrl,
+              filename: file.name
+            })
+          });
+          if (uploadResp.ok) {
+            const upData = await uploadResp.json();
+            if (upData && upData.url) {
+              uploadedFindingPhotoDataUrl = upData.url;
+              const statusEl = document.getElementById('visor-photo-upload-status');
+              if (statusEl) {
+                statusEl.className = 'text-emerald-400 font-bold mt-0.5 flex items-center gap-1';
+                statusEl.innerHTML = '<span>✓</span> Guardada en servidor (' + upData.url + ')';
+              }
+            }
+          }
+        } catch (upErr) {
+          console.warn('No se pudo subir imagen a /api/upload-image, usando DataURL local:', upErr);
         }
       };
       reader.readAsDataURL(file);
@@ -3912,15 +3880,15 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
     }
 
     async function saveFindingFromVisor() {
+      if (isReadOnlyClientUser()) return;
       const dateVal = document.getElementById('form-finding-date').value;
       const jaulaVal = document.getElementById('form-finding-jaula').value;
       const seccionVal = document.getElementById('form-finding-seccion').value;
       const clasificacionVal = document.getElementById('form-finding-clasificacion').value;
       const profundidadVal = document.getElementById('form-finding-profundidad').value || '15 metros';
       const observacionVal = document.getElementById('form-finding-observacion').value || 'Inspección de malla sin hallazgos estructurales.';
-      const fotoSelectVal = document.getElementById('form-finding-foto').value;
-      const fotoVal = uploadedFindingPhotoDataUrl || fotoSelectVal;
-      const pilotoVal = (document.getElementById('form-finding-piloto') ? document.getElementById('form-finding-piloto').value : '') || 'Cristian Barcena Córdova (Piloto ROV)';
+      const fotoVal = uploadedFindingPhotoDataUrl || '';
+      const pilotoVal = (document.getElementById('form-finding-piloto') ? document.getElementById('form-finding-piloto').value : '') || getActiveUserName() || 'Piloto ROV';
       
       if (!dateVal) {
         alert('Por favor ingrese una fecha válida.');
@@ -3936,18 +3904,18 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
           userReports = JSON.parse(saved);
         } catch {}
       } else {
-        userReports = [...initialRovReportsFallback];
+        userReports = [...allReports];
       }
 
       const urlParams = new URLSearchParams(window.location.search);
-      const urlCenterId = urlParams.get('center') || 'centro-pilpilehue';
+      const urlCenterId = urlParams.get('center') || (activeCenterConfig && activeCenterConfig.centerId) || '';
       
-      let report = userReports.find(r => r.fecha === dateVal && r.centroId === urlCenterId);
+      let report = userReports.find(r => r.fecha === dateVal && (!urlCenterId || r.centroId === urlCenterId));
       
       const newFinding = {
         id: 'f-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
         jaula: jaulaVal,
-        red: 'Red Pecera (Ultra-Dyneema 32mm)',
+        red: 'Red Pecera',
         seccion: seccionVal,
         clasificacion: clasificacionVal,
         observacion: observacionVal,
@@ -3975,7 +3943,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
           id: 'r-' + Date.now(),
           fecha: dateVal,
           nombre: isCritical ? 'ROTURA CRÍTICA DE MALLA JAULA ' + jaulaVal : 'INSPECCIÓN DE INTEGRIDAD MÓDULOS',
-          jefeCentro: 'Andrés Mansilla',
+          jefeCentro: (activeCenterConfig && activeCenterConfig.jefeCentro) || 'Por asignar',
           piloto: pilotoVal,
           empresa: 'SERVIROV',
           puerto: isCritical ? 'Cerrado' : 'Abierto',
@@ -3987,32 +3955,68 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
         userReports.unshift(report);
       }
 
+      selectedCalendarDate = dateVal;
+      syncWorkingDateUI();
       allReports = userReports;
 
-      localStorage.setItem(`subvision_rov_reports_${email}`, JSON.stringify(userReports));
       try {
+        localStorage.setItem(`subvision_rov_reports_${email}`, JSON.stringify(userReports));
         localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(userReports));
       } catch {}
 
+      // 1. Persistir de forma REAL en la Base de Datos del Servidor (/api/db -> PocketBase)
+      let savedViaApiDb = false;
       try {
-        if (typeof supabaseClient !== 'undefined') {
-          await supabaseClient
-            .from('rov_reports')
-            .upsert({
-              id: report.id.startsWith('r-') ? undefined : report.id,
-              fecha: report.fecha,
-              nombre: report.nombre,
-              jefe_centro: report.jefeCentro,
-              piloto: report.piloto,
-              empresa: report.empresa,
-              puerto: report.puerto,
-              redes: report.redes,
-              user_email: email,
-              centro_id: urlCenterId
-            });
+        const dbResp = await fetch('/api/db', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'upsert_report',
+            report: report
+          })
+        });
+        savedViaApiDb = dbResp.ok;
+      } catch (dbApiErr) {
+        console.warn("Error guardando en /api/db:", dbApiErr);
+      }
+
+      // 2. Si es un hallazgo crítico (Rotura de Red o Sobretensión Fondeo), disparar alerta WhatsApp en tiempo real
+      if (clasificacionVal === 'Rotura de Red' || clasificacionVal === 'Sobretensión Fondeo') {
+        try {
+          await fetch('/api/whatsapp-alert', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              to: '56996299010',
+              message: `🚨 *ALERTA CRÍTICA VISOR 3D SUBVISION* 🚨\n\n📍 *Centro:* ${urlCenterId}\n⚓ *Jaula:* ${jaulaVal} (${seccionVal})\n🔎 *Clasificación:* ${clasificacionVal}\n📏 *Profundidad:* ${profundidadVal}\n📝 *Observación:* ${observacionVal}\n👨‍✈️ *Piloto:* ${pilotoVal}`
+            })
+          });
+        } catch {}
+      }
+
+      // 3. Respaldo directo a PocketBase si /api/db no respondió
+      if (!savedViaApiDb && pbClient) {
+        try {
+          const pbPayload = {
+            fecha: report.fecha,
+            nombre: report.nombre,
+            jefe_centro: report.jefeCentro,
+            piloto: report.piloto,
+            empresa: report.empresa,
+            puerto: report.puerto,
+            redes: report.redes,
+            user_email: email,
+            centro_id: urlCenterId,
+            findings: report.findings || []
+          };
+          try {
+            await pbClient.collection('rov_reports').update(report.id, pbPayload);
+          } catch {
+            await pbClient.collection('rov_reports').create({ id: report.id, ...pbPayload });
+          }
+        } catch (err) {
+          console.warn("Failed to push to PocketBase:", err);
         }
-      } catch (err) {
-        console.warn("Failed to push to Supabase:", err);
       }
 
       closeAddFindingModal();
@@ -4051,7 +4055,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
           </div>
           <div>
             <label class="block text-slate-400 font-bold mb-1 text-[9px] uppercase tracking-wider">Piloto ROV</label>
-            <input type="text" id="form-finding-piloto" value="Cristian Barcena Córdova (Piloto ROV)" class="w-full bg-slate-950/40 border border-cyan-500/10 focus:border-cyan-500/30 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all font-mono text-xs" />
+            <input type="text" id="form-finding-piloto" value="" placeholder="Nombre del Piloto ROV" class="w-full bg-slate-950/40 border border-cyan-500/10 focus:border-cyan-500/30 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all font-mono text-xs" />
           </div>
         </div>
 
@@ -4112,19 +4116,6 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
               <span>Subir Fotografía Real del ROV</span>
             </button>
-
-            <div class="flex items-center gap-2 text-[10px] text-slate-500">
-              <div class="h-px bg-slate-800 flex-1"></div>
-              <span>O usar captura predeterminada</span>
-              <div class="h-px bg-slate-800 flex-1"></div>
-            </div>
-
-            <select id="form-finding-foto" class="w-full bg-slate-950/40 border border-cyan-500/10 focus:border-cyan-500/30 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all text-xs">
-              <option value="/report_pecera409.jpg" style="background:#0b1329;">Rotura / Desgarro de Paño (Rojo)</option>
-              <option value="/report_ins311.png" style="background:#0b1329;">Biofouling / Algas en Relinga (Amarillo)</option>
-              <option value="/report_ins301.png" style="background:#0b1329;">Inspección Normal Conforme (Verde)</option>
-              <option value="/report_j303.png" style="background:#0b1329;">Unión de Paño y Grillete (Verde)</option>
-            </select>
           </div>
         </div>
 

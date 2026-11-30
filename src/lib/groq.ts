@@ -1,9 +1,12 @@
 /**
- * SUBVISION - Cliente de IA
+ * SUBVISION - Cliente de IA (Google Gemini 2.5 Flash + MCP Context Bridge)
  *
- * Todas las llamadas a DeepSeek pasan por el proxy serverless /api/chat.
+ * Todas las llamadas pasan por el proxy serverless /api/chat.
  * La clave API NUNCA sale del servidor — el frontend solo habla con /api/chat.
+ * Incluye validación de Guardrails de Dominio y envío de herramientas MCP.
  */
+
+import { SUBVISION_MCP_TOOLS, checkStrictDomainGuardrail } from '../services/mcpContextTools';
 
 const getAiSettings = () => {
   try {
@@ -11,7 +14,7 @@ const getAiSettings = () => {
     if (saved) return JSON.parse(saved);
   } catch {}
   return {
-    model: 'deepseek-chat',
+    model: 'gemini-2.5-flash',
     temperature: 0.2,
   };
 };
@@ -19,16 +22,23 @@ const getAiSettings = () => {
 export async function queryGroq(
   systemPrompt: string,
   userPrompt: string,
-  model: string = 'deepseek-chat'
+  model: string = 'gemini-2.5-flash',
+  options?: { bypassDomainGuardrail?: boolean }
 ): Promise<string> {
+  if (!options?.bypassDomainGuardrail) {
+    const guardrail = checkStrictDomainGuardrail(userPrompt);
+    if (!guardrail.allowed && guardrail.rejectionMessage) {
+      return guardrail.rejectionMessage;
+    }
+  }
+
   const settings = getAiSettings();
 
-  // Normalizar modelo
-  let deepseekModel = settings.model ?? 'deepseek-chat';
-  if (model === 'deepseek-chat' || model === 'deepseek-reasoner') {
-    deepseekModel = model;
+  let targetModel = settings.model || model || 'gemini-2.5-flash';
+  if (model === 'gemini-2.5-flash' || model === 'deepseek-chat' || model === 'deepseek-reasoner') {
+    targetModel = model;
   } else if (model === 'deepseek-r1') {
-    deepseekModel = 'deepseek-reasoner';
+    targetModel = 'deepseek-reasoner';
   }
 
   const messages = [
@@ -36,16 +46,26 @@ export async function queryGroq(
     { role: 'user',   content: userPrompt   },
   ];
 
-  // ✅ Llamada al proxy seguro — la API key permanece en el servidor
+  const activeCenterId = (() => {
+    try {
+      return localStorage.getItem('subvision_selected_center_id') || '';
+    } catch {
+      return '';
+    }
+  })();
+
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messages,
-      model: deepseekModel,
-      temperature: deepseekModel === 'deepseek-reasoner'
-        ? undefined
-        : Number(settings.temperature ?? 0.2),
+      model: targetModel,
+      centerId: activeCenterId,
+      temperature:
+        targetModel === 'deepseek-reasoner'
+          ? undefined
+          : Number(settings.temperature ?? 0.2),
+      mcpTools: SUBVISION_MCP_TOOLS,
     }),
   });
 

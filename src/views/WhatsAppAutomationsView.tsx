@@ -64,10 +64,12 @@ export const WhatsAppAutomationsView: React.FC = () => {
 
   const queryGroqAPI = async (userText: string): Promise<string> => {
     try {
-      return await queryGroq(GROQ_SYSTEM_INSTRUCTION, userText, groqModel);
+      return await queryGroq(GROQ_SYSTEM_INSTRUCTION, userText, 'gemini-2.5-flash', {
+        bypassDomainGuardrail: true
+      });
     } catch (error: any) {
       console.error(error);
-      return `🚨 ALERTAS SUBVISION - SERVIROV 🚨\n⚠️ ESTADO: Error en motor de IA (Groq)\n📍 UBICACIÓN/MÓDULO: API Subvision\n⏱️ HORA REGISTRO: ${new Date().toLocaleTimeString().substring(0, 5)}\n⚙️ ACCIÓN REQUERIDA: ${error.message || error}`;
+      return `🚨 ALERTAS SUBVISION - SERVIROV 🚨\n⚠️ ESTADO: Error en motor de IA\n📍 UBICACIÓN/MÓDULO: API Subvision\n⏱️ HORA REGISTRO: ${new Date().toLocaleTimeString().substring(0, 5)}\n⚙️ ACCIÓN REQUERIDA: ${error.message || error}`;
     }
   };
 
