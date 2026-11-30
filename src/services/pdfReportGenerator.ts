@@ -444,7 +444,7 @@ export async function generateOfficialRovReportPdf(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
     doc.setTextColor(100, 116, 139);
-    doc.text('Generado dinámicamente en tiempo real por SUBVISION OS • SERVIROV Soluciones Submarinas', margin, pageHeight - 7.5);
+    doc.text('Generado por SUBVISION • SERVIROV Soluciones Submarinas', margin, pageHeight - 7.5);
     doc.text(`Página ${p} de ${totalPages}`, pageWidth - margin, pageHeight - 7.5, { align: 'right' });
   }
 
@@ -561,7 +561,7 @@ export async function downloadFindingsDateRangePdf(
     doc.setPage(p);
     doc.setFontSize(7);
     doc.setTextColor(100, 116, 139);
-    doc.text('SUBVISION OS • Informe de Hallazgos por Rango de Fechas', margin, pageHeight - 8);
+    doc.text('SUBVISION • Informe de Hallazgos por Rango de Fechas', margin, pageHeight - 8);
     doc.text(`Página ${p} de ${totalPages}`, pageWidth - margin, pageHeight - 8, { align: 'right' });
   }
 
@@ -674,7 +674,7 @@ export async function downloadFoulingAndWashReportPdf(
     doc.setPage(p);
     doc.setFontSize(7);
     doc.setTextColor(100, 116, 139);
-    doc.text('SUBVISION OS • Control Semanal de Biofouling, Lavado y Estructuras', margin, pageHeight - 8);
+    doc.text('SUBVISION • Control Semanal de Biofouling, Lavado y Estructuras', margin, pageHeight - 8);
     doc.text(`Página ${p} de ${totalPages}`, pageWidth - margin, pageHeight - 8, { align: 'right' });
   }
 

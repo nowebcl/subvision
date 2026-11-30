@@ -2526,49 +2526,6 @@ export const DashboardView: React.FC = () => {
 
           {/* Settings Column */}
           <div className="space-y-6">
-            {/* AI Configurations */}
-            <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-premium space-y-6">
-              <div>
-                <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-cyan-600" />
-                  <span>Configuración de Agente IA (Google Gemini 2.5 Flash / MCP)</span>
-                </h2>
-                <p className="text-[10px] text-slate-400 mt-0.5">
-                  Motor de IA con contexto MCP en tiempo real y Guardrails estrictos de dominio (hallazgos, informes y uso de SUBVISION)
-                </p>
-              </div>
-
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                    <label className="text-slate-500 font-semibold block uppercase text-[9px]">Modelo de Lenguaje (MCP)</label>
-                    <select
-                      value={aiSettings.model}
-                      onChange={(e) => setAiSettings(prev => ({ ...prev, model: e.target.value }))}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:bg-white transition-all text-xs cursor-pointer"
-                    >
-                      <option value="gemini-2.5-flash">Google Gemini 2.5 Flash (Capa Gratuita / MCP)</option>
-                      <option value="deepseek-chat">DeepSeek-V3 (Respaldo Chat)</option>
-                      <option value="deepseek-reasoner">DeepSeek-R1 (Razonamiento)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-slate-500 font-semibold block uppercase text-[9px]">Temperatura ({aiSettings.temperature})</label>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.1"
-                      value={aiSettings.temperature}
-                      onChange={(e) => setAiSettings(prev => ({ ...prev, temperature: parseFloat(e.target.value) }))}
-                      className="w-full h-8 cursor-pointer accent-cyan-500"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
             {/* WhatsApp Notification Configurations */}
             <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-premium space-y-6">
               <div>

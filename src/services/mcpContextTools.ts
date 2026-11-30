@@ -243,7 +243,7 @@ export function executeMcpToolCall(
 
     case 'get_subvision_app_guide': {
       return {
-        platform: 'SUBVISION OS • SERVIROV',
+        platform: 'SUBVISION • SERVIROV',
         modules: {
           informes_rov:
             'En "Informes ROV" puedes registrar informes diarios con fecha, hora de ingreso/salida, jornada AM/PM, faena realizada, nota de cambio de turno/equipo ROV, observaciones, abrir el Visor 3D, descargar el PDF oficial en tiempo real o enviarlo por correo.',
@@ -295,7 +295,7 @@ export function checkStrictDomainGuardrail(userQuery: string): {
     return {
       allowed: false,
       rejectionMessage:
-        'Soy el Agente IA Técnico de **SUBVISION (SERVIROV)**. Por políticas operativas (Guardrails de dominio), **únicamente estoy autorizado para responder consultas sobre los hallazgos registrados, los informes ROV generados, el estado de las estructuras/centros y el funcionamiento de esta aplicación**. ¿Deseas consultar algún hallazgo, rango de fechas o informe de un centro?'
+        'Soy el asistente de **SUBVISION (SERVIROV)**. Solo puedo responder consultas sobre hallazgos registrados, informes ROV, estado de estructuras/centros y uso de esta plataforma. ¿En qué consulta operativa te ayudo?'
     };
   }
 
