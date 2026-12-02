@@ -1002,8 +1002,16 @@
       const offsetX = (cols * cageW + (cols-1)*cageSpacing) / 2;
       const offsetZ = (rows * cageD + (rows-1)*cageSpacing) / 2;
 
-      const r = Math.floor(index / cols);
-      const c = index % cols;
+      let r, c;
+      if (rows === 2) {
+        // Numeración real acuícola: Lado Costa (cr=0) = Pares (102,104...), Lado Canal (cr=1) = Impares (101,103...)
+        const num1Based = index + 1;
+        c = Math.min(cols - 1, Math.floor((num1Based - 1) / 2));
+        r = (num1Based % 2 === 0) ? 0 : 1;
+      } else {
+        r = Math.floor(index / cols);
+        c = index % cols;
+      }
 
       const cx = -offsetX + cageW/2 + c*(cageW+cageSpacing);
       const cz = -offsetZ + cageD/2 + r*(cageD+cageSpacing);
@@ -1686,7 +1694,11 @@
         for (var cc = 0; cc < cols; cc++) {
           var cx = -offsetX + cageW/2 + cc*(cageW+cageSpacing);
           var cz = -offsetZ + cageD/2 + cr*(cageD+cageSpacing);
-          var idStr = (centerCageBase + (cr*cols + cc + 1)).toString();
+          // Numeración real: en formato 2xN (Chocolate), Lado Costa (cr=0) son pares (102,104...) y Lado Canal (cr=1) son impares (101,103...)
+          var cageOffset = (rows === 2)
+            ? (cc * 2 + (cr === 0 ? 2 : 1))
+            : (cr * cols + cc + 1);
+          var idStr = (centerCageBase + cageOffset).toString();
 
           // PAJARERA - Dense pyramid wireframe
           var pyY = 8 + walkwayThick/2;
