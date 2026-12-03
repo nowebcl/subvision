@@ -150,6 +150,52 @@ export async function generateOfficialRovReportPdf(
     ? `SOLUCIONADO / LEVANTADO (${report.fechaSolucion || reportDate})`
     : 'ACTIVO / EN SEGUIMIENTO';
 
+/**
+ * Determina si un registro/hallazgo es realmente crítico, evitando falsos positivos
+ * cuando el piloto escribe frases negativas como "sin roturas", "sin fisuras" o clasificación "Sin Hallazgos".
+ */
+function isFindingTrulyCritical(f: ROVFinding): boolean {
+  const clasif = (f.clasificacion || '').toLowerCase().trim();
+  if (/sin\s*hallazgo|conforme|óptimo|optimo|sin\s*novedad|normal|limpio/i.test(clasif)) {
+    return false;
+  }
+  if (/rotura|fisura|desgarro|cruce|sobretensi|cr[ií]tico|emergencia/i.test(clasif)) {
+    return true;
+  }
+  // Limpiar negaciones explícitas en la observación antes de evaluar palabras críticas
+  const cleanedObs = (f.observacion || '')
+    .toLowerCase()
+    .replace(/\b(sin|no\s+hay|no\s+se\s+observa[n]?|no\s+presenta[n]?|libre\s+de|cero)\s+(ninguna\s+|ningún\s+)?(rotura[s]?|fisura[s]?|desgarro[s]?|cruce[s]?|daño[s]?|anomal[ií]a[s]?|sobretensi[oó]n)/gi, '');
+  return /\b(rotura[s]?|fisura[s]?|desgarro[s]?|cruce\s+de\s+l[ií]nea|sobretensi[oó]n|emergencia)\b/i.test(cleanedObs);
+}
+
+function normalizeCageLabel(rawJaula: string): string {
+  const clean = String(rawJaula || '').replace(/^jaula\s*/i, '').trim();
+  return clean || 'General';
+}
+
+function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; cageTitle: string; items: ROVFinding[] }> {
+  const map = new Map<string, { cageKey: string; cageTitle: string; items: ROVFinding[] }>();
+  for (const f of findings) {
+    const key = normalizeCageLabel(f.jaula);
+    if (!map.has(key)) {
+      const isNumericOrCode = /^[a-z0-9-]+$/i.test(key) && !/^fondeo|línea|linea|pontón|ponton/i.test(key);
+      map.set(key, {
+        cageKey: key,
+        cageTitle: isNumericOrCode ? `JAULA ${key}` : key.toUpperCase(),
+        items: []
+      });
+    }
+    map.get(key)!.items.push(f);
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    const na = parseInt(a.cageKey.replace(/\D+/g, ''), 10);
+    const nb = parseInt(b.cageKey.replace(/\D+/g, ''), 10);
+    if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+    return a.cageKey.localeCompare(b.cageKey);
+  });
+}
+
   // Contadores reales por tipo de estructura
   let loberaCount = 0;
   let peceraCount = 0;
@@ -162,10 +208,12 @@ export async function generateOfficialRovReportPdf(
     else if (sec.includes('fondeo') || sec.includes('anclaje') || sec.includes('muerto') || sec.includes('cruce')) fondeoCount++;
     else peceraCount++;
 
-    if (sec.includes('rotura') || sec.includes('fisura') || sec.includes('desgarro') || sec.includes('cruce') || sec.includes('sobretensión')) {
+    if (isFindingTrulyCritical(f)) {
       fisurasCriticasCount++;
     }
   });
+
+  const groupedCages = groupFindingsByCage(findings);
 
   // 1. ENCABEZADO CORPORATIVO OSCURO (SUBVISION • SERVIROV)
   doc.setFillColor(8, 17, 36);
@@ -181,16 +229,17 @@ export async function generateOfficialRovReportPdf(
   doc.setTextColor(34, 211, 238);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text('SISTEMA OFICIAL DE TELEMETRÍA E INSPECCIÓN SUBMARINA ROV', margin, 17.5);
+  doc.text('INFORME OFICIAL DE INSPECCIÓN SUBMARINA ROV', margin, 17.5);
   doc.setTextColor(148, 163, 184);
-  doc.text(`FOLIO: ${report.id.toUpperCase()}  |  EMISIÓN EN TIEMPO REAL: ${new Date().toLocaleString('es-CL')}`, margin, 22.5);
+  doc.text(`FOLIO: ${report.id.toUpperCase()}  |  FECHA EMISIÓN: ${new Date().toLocaleDateString('es-CL')}`, margin, 22.5);
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.text('INFORME TÉCNICO ROV', pageWidth - margin, 12, { align: 'right' });
   doc.setFontSize(8);
-  doc.setTextColor(fisurasCriticasCount > 0 || report.puerto === 'Cerrado' ? 248 : 52, fisurasCriticasCount > 0 || report.puerto === 'Cerrado' ? 113 : 211, fisurasCriticasCount > 0 || report.puerto === 'Cerrado' ? 113 : 153);
+  const isHeaderAlert = fisurasCriticasCount > 0;
+  doc.setTextColor(isHeaderAlert ? 248 : 52, isHeaderAlert ? 113 : 211, isHeaderAlert ? 113 : 153);
   doc.text(
     fisurasCriticasCount > 0 ? `ALERTA: ${fisurasCriticasCount} HALLAZGO(S) CRÍTICO(S)` : 'OPERACIÓN CONFORME',
     pageWidth - margin,
@@ -268,14 +317,21 @@ export async function generateOfficialRovReportPdf(
 
   cursorY = (doc as any).lastAutoTable.finalY + 6;
 
-  // 4. TELEMETRÍA OCEANOGRÁFICA E INTEGRIDAD DEL CENTRO EN EL MOMENTO DEL INFORME
-  if (center) {
+  // 4. TELEMETRÍA OCEANOGRÁFICA (solo se muestra si el centro tiene parámetros reales distintos de 0)
+  const hasRealWaterParams = center && center.waterParams && (
+    Number(center.waterParams.temperature) > 0 ||
+    Number(center.waterParams.dissolvedOxygen) > 0 ||
+    Number(center.waterParams.ph) > 0 ||
+    Number(center.waterParams.salinity) > 0 ||
+    Number(center.waterParams.currentSpeed) > 0
+  );
+  if (center && hasRealWaterParams) {
     const avgIntegrity = center.cages.length > 0
       ? (center.cages.reduce((acc, c) => acc + c.netIntegrity, 0) / center.cages.length).toFixed(1)
-      : '95.0';
+      : '-';
     const maxTension = center.mooringLines.length > 0
-      ? Math.max(...center.mooringLines.map(m => m.tensionKn)).toFixed(1)
-      : '0.0';
+      ? `${Math.max(...center.mooringLines.map(m => m.tensionKn)).toFixed(1)} kN`
+      : '-';
 
     autoTable(doc, {
       startY: cursorY,
@@ -301,15 +357,15 @@ export async function generateOfficialRovReportPdf(
         `${center.waterParams.ph}`,
         `${center.waterParams.salinity} PSU`,
         `${center.waterParams.currentSpeed} kn`,
-        `${avgIntegrity}%`,
-        `${maxTension} kN`
+        avgIntegrity === '-' ? '-' : `${avgIntegrity}%`,
+        maxTension
       ]]
     });
 
     cursorY = (doc as any).lastAutoTable.finalY + 6;
   }
 
-  // 5. TABLA TÉCNICA DE HALLAZGOS REGISTRADOS
+  // 5. TABLA RESUMEN AGRUPADA POR JAULA (sin repetir la misma jaula en filas separadas)
   autoTable(doc, {
     startY: cursorY,
     margin: { left: margin, right: margin },
@@ -326,87 +382,157 @@ export async function generateOfficialRovReportPdf(
       textColor: [30, 41, 59],
       cellPadding: 2.2
     },
-    head: [['#', 'ID PUNTO', 'JAULA / MÓDULO', 'SECCIÓN / ESTRUCTURA', 'CLASIFICACIÓN', 'COTA / PROF.', 'OBSERVACIÓN TÉCNICA']],
-    body: findings.map((f, i) => [
-      String(i + 1),
-      `PT-${39360 + (parseInt(String(f.jaula).replace(/\D+/g, '')) || (i + 1))}`,
-      `Jaula ${String(f.jaula).replace(/jaula/i, '').trim()}`,
-      f.seccion || 'Pecera',
-      f.clasificacion || 'Inspección',
-      f.profundidad || '15 metros',
-      f.observacion || 'Sin observaciones adicionales.'
-    ])
+    head: [['JAULA / MÓDULO', 'SECCIONES Y PROFUNDIDADES', 'ESTADO / CLASIFICACIÓN', 'OBSERVACIONES']],
+    body: groupedCages.map(group => {
+      const hasCrit = group.items.some(isFindingTrulyCritical);
+      const cotasStr = group.items
+        .map(it => `${it.seccion || 'Red Pecera'} (${it.profundidad || 'Sin cota'})`)
+        .join('  •  ');
+      const uniqueClasif = Array.from(
+        new Set(group.items.map(it => (it.clasificacion || 'Sin Hallazgos').trim()))
+      ).join(', ');
+      const obsList = group.items
+        .map(it => (it.observacion || '').trim())
+        .filter(Boolean);
+      const uniqueObs = Array.from(new Set(obsList)).join(' | ') || 'Sin novedades.';
+
+      return [
+        group.cageTitle,
+        cotasStr,
+        hasCrit ? `CRÍTICO — ${uniqueClasif}` : uniqueClasif,
+        uniqueObs
+      ];
+    })
   });
 
   cursorY = (doc as any).lastAutoTable.finalY + 7;
 
-  // 6. EVIDENCIAS FOTOGRÁFICAS ROV EMBEBIDAS EN BASE64 REAL
+  // 6. REGISTRO FOTOGRÁFICO AGRUPADO POR JAULA (1 bloque por jaula, sin "HALLAZGO #1 / #2")
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(15, 23, 42);
-  doc.text('REGISTRO FOTOGRÁFICO Y EVIDENCIAS SUBMARINAS ROV', margin, cursorY);
-  cursorY += 4;
+  doc.text('REGISTRO FOTOGRÁFICO DE INSPECCIÓN POR JAULA', margin, cursorY);
+  cursorY += 4.5;
 
-  for (let i = 0; i < findings.length; i++) {
-    const f = findings[i];
-    if (cursorY + 46 > pageHeight - 24) {
+  for (const group of groupedCages) {
+    const groupHasCritical = group.items.some(isFindingTrulyCritical);
+    const groupAllConforme = group.items.every(
+      it => !isFindingTrulyCritical(it) && /sin\s*hallazgo|conforme|óptimo|optimo|sin\s*novedad/i.test(it.clasificacion || 'sin hallazgos')
+    );
+
+    const rowH = 34;
+    const headerH = 8.5;
+    const totalBoxH = headerH + group.items.length * rowH + 3;
+
+    // Si el bloque completo no cabe en la página actual y no es más alto que una página completa, saltar de página
+    if (cursorY + Math.min(totalBoxH, headerH + rowH + 6) > pageHeight - 22) {
       doc.addPage();
       cursorY = 18;
     }
 
-    const isCriticalFinding = /rotura|fisura|desgarro|cruce|sobretensi/i.test(`${f.clasificacion} ${f.observacion}`);
-    doc.setDrawColor(isCriticalFinding ? 239 : 203, isCriticalFinding ? 68 : 213, isCriticalFinding ? 68 : 225);
-    doc.setFillColor(255, 255, 255);
-    doc.roundedRect(margin, cursorY, pageWidth - margin * 2, 42, 2, 2, 'FD');
+    // Encabezado único de la Jaula (ej. "JAULA 105")
+    const cardW = pageWidth - margin * 2;
+    doc.setFillColor(groupHasCritical ? 254 : 241, groupHasCritical ? 242 : 245, groupHasCritical ? 242 : 249);
+    doc.setDrawColor(groupHasCritical ? 239 : 203, groupHasCritical ? 68 : 213, groupHasCritical ? 68 : 225);
+    doc.roundedRect(margin, cursorY, cardW, headerH, 1.5, 1.5, 'FD');
 
-    // Columna izquierda de metadatos del hallazgo
-    const textX = margin + 4;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
-    doc.setTextColor(isCriticalFinding ? 185 : 15, isCriticalFinding ? 28 : 23, isCriticalFinding ? 28 : 42);
+    doc.setTextColor(groupHasCritical ? 185 : 15, groupHasCritical ? 28 : 23, groupHasCritical ? 28 : 42);
     doc.text(
-      `HALLAZGO #${i + 1} — JAULA ${String(f.jaula).replace(/jaula/i, '').trim()} (${(f.seccion || 'ESTRUCTURA').toUpperCase()})`,
-      textX,
-      cursorY + 6.5
+      `${group.cageTitle}${group.items.length > 1 ? `  (${group.items.length} registros)` : ''}`,
+      margin + 3.5,
+      cursorY + 5.7
     );
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(51, 65, 85);
-    doc.text(`Clasificación: ${f.clasificacion || 'Inspección ROV'}  |  Profundidad: ${f.profundidad || '15 m'}`, textX, cursorY + 12.5);
-    doc.text(`Estado Fisura / Anomalía: ${isCriticalFinding ? 'CRÍTICO - REQUIERE INTERVENCIÓN' : 'CONTROLADO / SIN ROTURA'}`, textX, cursorY + 17.5);
-
-    const wrappedObs = doc.splitTextToSize(`Observación: ${f.observacion || 'Sin observación.'}`, pageWidth - margin * 2 - 68);
-    doc.text(wrappedObs.slice(0, 4), textX, cursorY + 23.5);
-
-    // Columna derecha: Imagen embebida real
-    const imgWidth = 54;
-    const imgHeight = 34;
-    const imgX = pageWidth - margin - imgWidth - 3;
-    const imgY = cursorY + 4;
-
-    const loadedImg = await loadImageAsBase64(f.fotoUrl || '/report_ins301.png');
-    if (loadedImg) {
-      try {
-        doc.addImage(loadedImg.dataUrl, loadedImg.format, imgX, imgY, imgWidth, imgHeight);
-      } catch {
-        doc.setFillColor(15, 23, 42);
-        doc.rect(imgX, imgY, imgWidth, imgHeight, 'F');
-      }
+    // Estado limpio a la derecha del encabezado de la Jaula
+    doc.setFontSize(7.2);
+    if (groupHasCritical) {
+      doc.setTextColor(185, 28, 28);
+      doc.text('CRÍTICO — REQUIERE INTERVENCIÓN', pageWidth - margin - 3.5, cursorY + 5.7, { align: 'right' });
+    } else if (groupAllConforme) {
+      doc.setTextColor(5, 150, 105);
+      doc.text('CONFORME — SIN NOVEDADES', pageWidth - margin - 3.5, cursorY + 5.7, { align: 'right' });
     } else {
-      doc.setFillColor(15, 23, 42);
-      doc.rect(imgX, imgY, imgWidth, imgHeight, 'F');
+      doc.setTextColor(180, 83, 9);
+      doc.text('OBSERVACIÓN — EN SEGUIMIENTO', pageWidth - margin - 3.5, cursorY + 5.7, { align: 'right' });
     }
 
-    // Banda OSD sobre la imagen
-    doc.setFillColor(8, 17, 36);
-    doc.rect(imgX, imgY, imgWidth, 4.5, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFont('courier', 'bold');
-    doc.setFontSize(5.5);
-    doc.text(`${reportDate} ROV-OSD J${String(f.jaula).trim()} ${f.profundidad || '15M'}`, imgX + 1.5, imgY + 3.2);
+    cursorY += headerH + 1.5;
 
-    cursorY += 46;
+    // Cada profundidad / fotografía de esta misma jaula dentro de su grupo
+    for (let idx = 0; idx < group.items.length; idx++) {
+      const f = group.items[idx];
+      if (cursorY + rowH > pageHeight - 20) {
+        doc.addPage();
+        cursorY = 18;
+        // Repetir pequeño título de continuación de jaula si saltó de página
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`${group.cageTitle} (continuación)`, margin, cursorY);
+        cursorY += 4;
+      }
+
+      const itemCritical = isFindingTrulyCritical(f);
+      doc.setDrawColor(itemCritical ? 248 : 226, itemCritical ? 113 : 232, itemCritical ? 113 : 240);
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(margin, cursorY, cardW, rowH - 2, 1.5, 1.5, 'FD');
+
+      const textX = margin + 3.5;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(
+        `${f.seccion || 'Red Pecera'}  •  Profundidad: ${f.profundidad || 'No especificada'}`,
+        textX,
+        cursorY + 6
+      );
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.3);
+      doc.setTextColor(itemCritical ? 185 : 71, itemCritical ? 28 : 85, itemCritical ? 28 : 105);
+      doc.text(`Estado: ${f.clasificacion || 'Sin Hallazgos'}`, textX, cursorY + 11.5);
+
+      doc.setTextColor(51, 65, 85);
+      const wrappedObs = doc.splitTextToSize(`Observación: ${f.observacion || 'Sin novedades.'}`, cardW - 60);
+      doc.text(wrappedObs.slice(0, 3), textX, cursorY + 17);
+
+      // Fotografía real a la derecha (solo si existe fotoUrl real)
+      const imgWidth = 48;
+      const imgHeight = 27;
+      const imgX = pageWidth - margin - imgWidth - 2.5;
+      const imgY = cursorY + 2.5;
+
+      const loadedImg = f.fotoUrl ? await loadImageAsBase64(f.fotoUrl) : null;
+      if (loadedImg) {
+        try {
+          doc.addImage(loadedImg.dataUrl, loadedImg.format, imgX, imgY, imgWidth, imgHeight);
+          // Banda OSD sutil con fecha y cota
+          doc.setFillColor(8, 17, 36);
+          doc.rect(imgX, imgY, imgWidth, 4, 'F');
+          doc.setTextColor(255, 255, 255);
+          doc.setFont('courier', 'bold');
+          doc.setFontSize(5.2);
+          doc.text(`${reportDate} ${group.cageTitle} ${f.profundidad || ''}`.trim(), imgX + 1.5, imgY + 2.9);
+        } catch {
+          doc.setFillColor(241, 245, 249);
+          doc.rect(imgX, imgY, imgWidth, imgHeight, 'F');
+        }
+      } else {
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(226, 232, 240);
+        doc.rect(imgX, imgY, imgWidth, imgHeight, 'FD');
+        doc.setTextColor(148, 163, 184);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        doc.text('Sin fotografía adjunta', imgX + imgWidth / 2, imgY + imgHeight / 2 + 1, { align: 'center' });
+      }
+
+      cursorY += rowH;
+    }
+
+    cursorY += 3;
   }
 
   // 7. BLOQUE DE FIRMAS DE CONFORMIDAD
