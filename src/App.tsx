@@ -29,9 +29,15 @@ class AppErrorBoundary extends React.Component<
   componentDidCatch(error: any) {
     console.error('[SUBVISION ErrorBoundary] Auto-recuperando estado local:', error);
     try {
+      localStorage.removeItem('subvision_rov_reports_cache');
       localStorage.removeItem('subvision_centers');
       localStorage.removeItem('subvision_selected_center_id');
       localStorage.removeItem('subvision_selected_cage_id');
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith('subvision_rov_reports_')) {
+          localStorage.removeItem(k);
+        }
+      });
     } catch {}
   }
 
@@ -40,9 +46,9 @@ class AppErrorBoundary extends React.Component<
       return (
         <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center font-sans">
           <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-md shadow-lg space-y-4">
-            <h2 className="text-base font-bold text-slate-800">Actualizando Caché de SUBVISION OS</h2>
+            <h2 className="text-base font-bold text-slate-800">Actualizando Caché de SUBVISION</h2>
             <p className="text-xs text-slate-500">
-              Se detectó una versión anterior en la caché del navegador ({this.state.errorMsg}).
+              Se detectó un problema temporal con la caché del navegador ({this.state.errorMsg}).
             </p>
             <button
               onClick={() => {

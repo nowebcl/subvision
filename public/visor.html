@@ -3788,12 +3788,40 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       if (modal) modal.classList.add('hidden');
     }
 
+    function compressImageDataUrlForUpload(rawUrl) {
+      return new Promise((resolve) => {
+        try {
+          const img = new Image();
+          img.onload = function() {
+            const maxDim = 1600;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+              else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const compressed = canvas.toDataURL('image/jpeg', 0.82);
+            resolve(compressed && compressed.length < rawUrl.length ? compressed : rawUrl);
+          };
+          img.onerror = function() { resolve(rawUrl); };
+          img.src = rawUrl;
+        } catch {
+          resolve(rawUrl);
+        }
+      });
+    }
+
     function handleFindingFileUpload(event) {
       const file = event.target.files && event.target.files[0];
       if (!file) return;
 
       const reader = new FileReader();
-      reader.onload = async function(e) {
+      reader.onload = function(e) {
         const rawDataUrl = e.target.result;
         uploadedFindingPhotoDataUrl = rawDataUrl;
 
@@ -3804,7 +3832,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
               <img src="${rawDataUrl}" class="w-14 h-14 object-cover rounded-md border border-cyan-500/30 flex-shrink-0" />
               <div class="flex-1 min-w-0 text-[10px]">
                 <div class="font-bold text-cyan-300 truncate">${file.name}</div>
-                <div class="text-slate-400 font-mono">${(file.size / 1024).toFixed(1)} KB • Subiendo al servidor...</div>
+                <div class="text-slate-400 font-mono">${(file.size / 1024).toFixed(1)} KB • Optimizando y subiendo...</div>
                 <div id="visor-photo-upload-status" class="text-cyan-400 font-bold mt-0.5 flex items-center gap-1">
                   <span>⏳</span> Almacenando imagen real...
                 </div>
@@ -3817,29 +3845,37 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
           previewContainer.classList.remove('hidden');
         }
 
-        try {
-          const uploadResp = await fetch('/api/upload-image', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              dataUrl: rawDataUrl,
-              filename: file.name
-            })
-          });
-          if (uploadResp.ok) {
-            const upData = await uploadResp.json();
-            if (upData && upData.url) {
-              uploadedFindingPhotoDataUrl = upData.url;
-              const statusEl = document.getElementById('visor-photo-upload-status');
-              if (statusEl) {
-                statusEl.className = 'text-emerald-400 font-bold mt-0.5 flex items-center gap-1';
-                statusEl.innerHTML = '<span>✓</span> Guardada en servidor (' + upData.url + ')';
+        // Guardar promesa para que saveFindingFromVisor() espere a que termine la subida al servidor
+        window.__pendingVisorPhotoUpload = (async () => {
+          try {
+            const optimizedDataUrl = await compressImageDataUrlForUpload(rawDataUrl);
+            uploadedFindingPhotoDataUrl = optimizedDataUrl;
+
+            const uploadResp = await fetch('/api/upload-image', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                dataUrl: optimizedDataUrl,
+                filename: file.name
+              })
+            });
+            if (uploadResp.ok) {
+              const upData = await uploadResp.json();
+              if (upData && upData.url) {
+                uploadedFindingPhotoDataUrl = upData.url;
+                const statusEl = document.getElementById('visor-photo-upload-status');
+                if (statusEl) {
+                  statusEl.className = 'text-emerald-400 font-bold mt-0.5 flex items-center gap-1';
+                  statusEl.innerHTML = '<span>✓</span> Guardada en servidor';
+                }
               }
             }
+          } catch (upErr) {
+            console.warn('No se pudo subir imagen a /api/upload-image:', upErr);
+          } finally {
+            window.__pendingVisorPhotoUpload = null;
           }
-        } catch (upErr) {
-          console.warn('No se pudo subir imagen a /api/upload-image, usando DataURL local:', upErr);
-        }
+        })();
       };
       reader.readAsDataURL(file);
     }
@@ -3893,6 +3929,10 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
     async function saveFindingFromVisor() {
       if (isReadOnlyClientUser()) return;
+      // Esperar a que termine la compresión y subida de la foto al servidor antes de guardar el hallazgo
+      if (window.__pendingVisorPhotoUpload) {
+        try { await window.__pendingVisorPhotoUpload; } catch {}
+      }
       const dateVal = document.getElementById('form-finding-date').value;
       const jaulaVal = document.getElementById('form-finding-jaula').value;
       const seccionVal = document.getElementById('form-finding-seccion').value;
@@ -3909,14 +3949,14 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
       const email = getActiveUserEmail();
       
-      let userReports = [];
-      const saved = localStorage.getItem(`subvision_rov_reports_${email}`);
-      if (saved) {
-        try {
-          userReports = JSON.parse(saved);
-        } catch {}
-      } else {
-        userReports = [...allReports];
+      let userReports = Array.isArray(allReports) && allReports.length > 0 ? [...allReports] : [];
+      if (userReports.length === 0) {
+        const saved = localStorage.getItem(`subvision_rov_reports_${email}`);
+        if (saved) {
+          try {
+            userReports = JSON.parse(saved);
+          } catch {}
+        }
       }
 
       const urlParams = new URLSearchParams(window.location.search);

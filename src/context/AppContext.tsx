@@ -191,18 +191,59 @@ export interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-const SUBVISION_STORAGE_VERSION = 'pb-v2-clean-playa-maqui';
+const SUBVISION_STORAGE_VERSION = 'pb-v3-safe-cache';
 if (typeof window !== 'undefined') {
   try {
     if (localStorage.getItem('subvision_storage_version') !== SUBVISION_STORAGE_VERSION) {
       Object.keys(localStorage).forEach(k => {
-        if (k.startsWith('subvision_')) {
+        if (k.startsWith('subvision_') && k !== 'subvision_current_user') {
           localStorage.removeItem(k);
         }
       });
       localStorage.setItem('subvision_storage_version', SUBVISION_STORAGE_VERSION);
     }
   } catch {}
+}
+
+/**
+ * Escritura segura en localStorage: nunca lanza QuotaExceededError ni bota la app.
+ * Si se alcanza la cuota del navegador, libera claves pesadas de caché de reportes y reintenta.
+ */
+function safeLocalStorageSet(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    try {
+      Object.keys(localStorage).forEach(k => {
+        if (k === 'subvision_rov_reports_cache' || k.startsWith('subvision_rov_reports_')) {
+          localStorage.removeItem(k);
+        }
+      });
+      localStorage.setItem(key, value);
+    } catch {
+      // Si aún excede cuota, omitir caché local (los datos siguen persistidos en PocketBase)
+    }
+  }
+}
+
+/**
+ * Evita guardar imágenes pesadas en base64 dentro del caché localStorage (límite 5MB del navegador).
+ * En memoria (React state) y en PocketBase se conservan intactas.
+ */
+function sanitizeReportsForCache(reports: ROVReport[]): ROVReport[] {
+  return (reports || []).map(r => ({
+    ...r,
+    findings: Array.isArray(r.findings)
+      ? r.findings.map(f => ({
+          ...f,
+          fotoUrl:
+            typeof f.fotoUrl === 'string' && f.fotoUrl.startsWith('data:image/') && f.fotoUrl.length > 20000
+              ? ''
+              : f.fotoUrl
+        }))
+      : r.findings
+  }));
 }
 
 function hydrateCentersWithDefaults(rawCenters: AquacultureCenter[]): AquacultureCenter[] {
@@ -266,7 +307,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (currentUser) {
-      localStorage.setItem('subvision_current_user', JSON.stringify(currentUser));
+      safeLocalStorageSet('subvision_current_user', JSON.stringify(currentUser));
     } else {
       localStorage.removeItem('subvision_current_user');
     }
@@ -278,7 +319,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem('subvision_current_view', currentView);
+    safeLocalStorageSet('subvision_current_view', currentView);
   }, [currentView]);
 
   const [activeTab, setActiveTab] = useState<'telemetry' | 'rov' | 'structures' | 'admin' | 'cliente'>('rov');
@@ -289,7 +330,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (selectedCageId) {
-      localStorage.setItem('subvision_selected_cage_id', selectedCageId);
+      safeLocalStorageSet('subvision_selected_cage_id', selectedCageId);
     }
   }, [selectedCageId]);
 
@@ -380,7 +421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   });
   useEffect(() => {
-    localStorage.setItem('subvision_ai_settings', JSON.stringify(aiSettings));
+    safeLocalStorageSet('subvision_ai_settings', JSON.stringify(aiSettings));
   }, [aiSettings]);
 
   const [whatsAppSettings, setWhatsAppSettings] = useState(() => {
@@ -392,7 +433,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   });
   useEffect(() => {
-    localStorage.setItem('subvision_whatsapp_settings', JSON.stringify(whatsAppSettings));
+    safeLocalStorageSet('subvision_whatsapp_settings', JSON.stringify(whatsAppSettings));
   }, [whatsAppSettings]);
 
   const [activities, setActivities] = useState<any[]>(() => {
@@ -400,7 +441,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : [];
   });
   useEffect(() => {
-    localStorage.setItem('subvision_operator_activities', JSON.stringify(activities));
+    safeLocalStorageSet('subvision_operator_activities', JSON.stringify(activities.slice(0, 100)));
   }, [activities]);
 
   const persistToServerDb = async (payload: Record<string, any>): Promise<boolean> => {
@@ -468,12 +509,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const srvDb = await srvResp.json();
         if (Array.isArray(srvDb.users)) {
           setUsersList(srvDb.users);
-          localStorage.setItem('subvision_users_list', JSON.stringify(srvDb.users));
+          safeLocalStorageSet('subvision_users_list', JSON.stringify(srvDb.users));
         }
         if (Array.isArray(srvDb.centers)) {
           const hydrated = hydrateCentersWithDefaults(srvDb.centers);
           setCenters(hydrated);
-          localStorage.setItem('subvision_centers', JSON.stringify(hydrated));
+          safeLocalStorageSet('subvision_centers', JSON.stringify(hydrated));
           return;
         }
       }
@@ -485,7 +526,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const mappedCenters: AquacultureCenter[] = (pbCenters || []).map(mapPbCenterToApp);
       const hydrated = hydrateCentersWithDefaults(mappedCenters);
       setCenters(hydrated);
-      localStorage.setItem('subvision_centers', JSON.stringify(hydrated));
+      safeLocalStorageSet('subvision_centers', JSON.stringify(hydrated));
       return;
     } catch (e) {
       console.warn('Could not load centers from PocketBase, using local storage:', e);
@@ -544,8 +585,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (Array.isArray(srvDb.reports)) {
           const merged = mergeReportsWithDefaults(srvDb.reports);
           setRovReports(merged);
-          localStorage.setItem(`subvision_rov_reports_${email}`, JSON.stringify(merged));
-          localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(merged));
+          const safeJson = JSON.stringify(sanitizeReportsForCache(merged));
+          safeLocalStorageSet(`subvision_rov_reports_${email}`, safeJson);
+          safeLocalStorageSet('subvision_rov_reports_cache', safeJson);
           return;
         }
       }
@@ -557,8 +599,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const mappedReports: ROVReport[] = (dbReports || []).map(mapPbReportToApp);
       const merged = mergeReportsWithDefaults(mappedReports);
       setRovReports(merged);
-      localStorage.setItem(`subvision_rov_reports_${email}`, JSON.stringify(merged));
-      localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(merged));
+      const safeJson = JSON.stringify(sanitizeReportsForCache(merged));
+      safeLocalStorageSet(`subvision_rov_reports_${email}`, safeJson);
+      safeLocalStorageSet('subvision_rov_reports_cache', safeJson);
       return;
     } catch (dbErr) {
       console.warn('Failed to fetch reports from PocketBase, falling back to local storage:', dbErr);
@@ -718,32 +761,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem('subvision_centers', JSON.stringify(centers));
+    safeLocalStorageSet('subvision_centers', JSON.stringify(centers));
   }, [centers]);
 
   useEffect(() => {
     if (selectedCenter?.id) {
-      localStorage.setItem('subvision_selected_center_id', selectedCenter.id);
+      safeLocalStorageSet('subvision_selected_center_id', selectedCenter.id);
     }
   }, [selectedCenter]);
 
   useEffect(() => {
-    localStorage.setItem('subvision_active_alerts', JSON.stringify(activeAlerts));
+    safeLocalStorageSet('subvision_active_alerts', JSON.stringify(activeAlerts));
   }, [activeAlerts]);
 
   useEffect(() => {
-    localStorage.setItem('subvision_wa_rules', JSON.stringify(waRules));
+    safeLocalStorageSet('subvision_wa_rules', JSON.stringify(waRules));
   }, [waRules]);
 
   useEffect(() => {
     if (currentUser) {
-      localStorage.setItem(`subvision_rov_reports_${currentUser.email}`, JSON.stringify(rovReports));
-      localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(rovReports));
+      const safeJson = JSON.stringify(sanitizeReportsForCache(rovReports));
+      safeLocalStorageSet(`subvision_rov_reports_${currentUser.email}`, safeJson);
+      safeLocalStorageSet('subvision_rov_reports_cache', safeJson);
     }
   }, [rovReports, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem('subvision_users_list', JSON.stringify(usersList));
+    safeLocalStorageSet('subvision_users_list', JSON.stringify(usersList));
   }, [usersList]);
 
   const triggerWaNotification = (message: string, recipient: string, sender: 'user' | 'bot' = 'bot') => {
@@ -791,7 +835,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (currentUser) {
       const saved = localStorage.getItem(`subvision_rov_reports_${currentUser.email}`);
       const list = saved ? JSON.parse(saved) : [];
-      localStorage.setItem(`subvision_rov_reports_${currentUser.email}`, JSON.stringify([newReport, ...list]));
+      safeLocalStorageSet(`subvision_rov_reports_${currentUser.email}`, JSON.stringify(sanitizeReportsForCache([newReport, ...list])));
     }
 
     // Disparo automático en tiempo real a WhatsApp si el informe contiene fisura, rotura, cruce de línea o emergencia
@@ -1324,7 +1368,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistToServerDb({ action: 'upsert_report', report: newCenterReports[0] });
     const mergedWithNew = [...newCenterReports, ...rovReports];
     setRovReports(mergedWithNew);
-    localStorage.setItem(`subvision_rov_reports_${newUser.email}`, JSON.stringify(mergedWithNew));
+    safeLocalStorageSet(`subvision_rov_reports_${newUser.email}`, JSON.stringify(sanitizeReportsForCache(mergedWithNew)));
 
     setCurrentView('dashboard');
     return true;
@@ -1480,7 +1524,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const next = Array.isArray(list)
             ? list.map((r: any) => (r.id === id ? updatedReport : r))
             : [];
-          localStorage.setItem(`subvision_rov_reports_${currentUser.email}`, JSON.stringify(next));
+          safeLocalStorageSet(`subvision_rov_reports_${currentUser.email}`, JSON.stringify(sanitizeReportsForCache(next)));
         } catch {}
       }
     }
