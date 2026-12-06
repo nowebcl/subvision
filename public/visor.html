@@ -3055,31 +3055,74 @@
       ];
 
       let findingsHtml = '';
+      const canEditVisor = !isReadOnlyClientUser();
       reportFindings.forEach(f => {
-        const isRed = f.clasificacion === 'Rotura de Red';
+        const hasAfterPhoto = Boolean(f.fotoDespuesUrl);
+        const isRed = f.clasificacion === 'Rotura de Red' && !hasAfterPhoto;
         const isSelected = targetFindingId ? (f.id === targetFindingId) : (f === reportFindings[0]);
-        const badgeColorStyle = isRed ? 'text-red-400 bg-red-500/10 border-red-500/30' : (f.clasificacion === 'Sobretensión Fondeo' || f.clasificacion === 'Biofouling pesado' ? 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30' : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30');
-        const badgeText = isRed ? 'Crítico - Emergencia' : (f.clasificacion === 'Sobretensión Fondeo' || f.clasificacion === 'Biofouling pesado' ? 'Advertencia' : 'Óptimo');
+        const badgeColorStyle = hasAfterPhoto
+          ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/40'
+          : isRed
+            ? 'text-red-400 bg-red-500/10 border-red-500/30'
+            : (f.clasificacion === 'Sobretensión Fondeo' || f.clasificacion === 'Biofouling pesado'
+              ? 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30'
+              : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30');
+        const badgeText = hasAfterPhoto
+          ? 'Reparado (Antes / Después)'
+          : isRed
+            ? 'Crítico - Emergencia'
+            : (f.clasificacion === 'Sobretensión Fondeo' || f.clasificacion === 'Biofouling pesado' ? 'Advertencia' : 'Conforme');
 
         const markerNum = f.markerNumber || (typeof threeMarkers !== 'undefined' ? (threeMarkers.find(m => (f.id && m.findingId === f.id) || m.id === reportId)?.markerNumber) : null) || '•';
         const numBadgeBg = isRed 
           ? 'background: linear-gradient(135deg, #ef4444, #dc2626); box-shadow: 0 0 10px rgba(239,68,68,0.7);' 
-          : ((f.clasificacion === 'Sobretensión Fondeo' || f.clasificacion === 'Biofouling pesado') 
+          : ((!hasAfterPhoto && (f.clasificacion === 'Sobretensión Fondeo' || f.clasificacion === 'Biofouling pesado'))
             ? 'background: linear-gradient(135deg, #f59e0b, #d97706); box-shadow: 0 0 10px rgba(245,158,11,0.7);' 
             : 'background: linear-gradient(135deg, #10b981, #059669); box-shadow: 0 0 10px rgba(16,185,129,0.7);');
-
-        let waBtn = '';
-        if (isRed) {
-          waBtn = `
-            <div style="width:100%;margin-top:8px;padding:7px 12px;background:rgba(148,163,184,0.12);color:#94a3b8;font-weight:700;font-size:10px;border-radius:8px;border:1px solid rgba(148,163,184,0.2);text-align:center;">
-              Alertas WhatsApp (Pronto)
-            </div>
-          `;
-        }
 
         const selectedStyle = isSelected 
           ? 'border-2 border-cyan-400 bg-cyan-950/70 shadow-[0_0_20px_rgba(34,211,238,0.3)]' 
           : 'border border-cyan-500/10 bg-[#0c1a36]/50';
+
+        const safeBeforeUrl = (f.fotoUrl || '').replace(/'/g, "\\'");
+        const safeAfterUrl = (f.fotoDespuesUrl || '').replace(/'/g, "\\'");
+        const safeRepId = String(report.id || '').replace(/'/g, "\\'");
+        const safeFId = String(f.id || '').replace(/'/g, "\\'");
+        const isRealFinding = Boolean(report.findings && report.findings.some(rf => rf.id === f.id));
+
+        let photosGridHtml = '';
+        if (f.fotoUrl || f.fotoDespuesUrl) {
+          photosGridHtml = `<div class="grid ${f.fotoUrl && f.fotoDespuesUrl ? 'grid-cols-2' : 'grid-cols-1'} gap-2 mt-2">`;
+          if (f.fotoUrl) {
+            photosGridHtml += `
+              <div class="relative group rounded-lg overflow-hidden bg-black/40 aspect-video cursor-pointer border ${isRed ? 'border-red-500/50' : 'border-white/15'}" onclick="openFullscreenMedia('${safeBeforeUrl}', 'image')">
+                <img src="${f.fotoUrl}" class="w-full h-full object-cover" />
+                <span class="absolute top-1 left-1 bg-slate-950/85 text-[8px] font-bold text-amber-300 px-1.5 py-0.5 rounded uppercase tracking-wider">${f.fotoDespuesUrl ? 'ANTES' : 'FOTO ROV'}</span>
+              </div>`;
+          }
+          if (f.fotoDespuesUrl) {
+            photosGridHtml += `
+              <div class="relative group rounded-lg overflow-hidden bg-black/40 aspect-video cursor-pointer border border-emerald-400/50" onclick="openFullscreenMedia('${safeAfterUrl}', 'image')">
+                <img src="${f.fotoDespuesUrl}" class="w-full h-full object-cover" />
+                <span class="absolute top-1 left-1 bg-emerald-950/90 text-[8px] font-bold text-emerald-300 px-1.5 py-0.5 rounded uppercase tracking-wider">DESPUÉS${f.fechaReparacion ? ' · ' + f.fechaReparacion : ''}</span>
+              </div>`;
+          }
+          photosGridHtml += `</div>`;
+        }
+
+        const actionsBarHtml = (canEditVisor && isRealFinding) ? `
+          <div class="flex items-center gap-1.5 pt-2 mt-1 border-t border-cyan-500/10 flex-wrap">
+            <button type="button" onclick="triggerQuickAfterPhoto('${safeRepId}', '${safeFId}')" class="flex-1 px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[9px] font-bold cursor-pointer transition-all">
+              ${f.fotoDespuesUrl ? '📷 Cambiar DESPUÉS' : '📷 + Foto DESPUÉS'}
+            </button>
+            <button type="button" onclick="openEditFindingModal('${safeRepId}', '${safeFId}')" class="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[9px] font-bold cursor-pointer transition-all">
+              ✏️ Editar
+            </button>
+            <button type="button" onclick="deleteFindingFromVisor('${safeRepId}', '${safeFId}')" class="px-2 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/30 text-red-300 border border-red-500/30 text-[9px] font-bold cursor-pointer transition-all" title="Eliminar registro y foto">
+              🗑️
+            </button>
+          </div>
+        ` : '';
 
         findingsHtml += `
           <div id="drawer-card-${f.id}" class="p-3.5 rounded-xl space-y-2 backdrop-blur-md mb-3 last:mb-0 transition-all duration-300 ${selectedStyle}">
@@ -3088,33 +3131,27 @@
                 <span style="width:24px;height:24px;min-width:24px;border-radius:50%;border:2px solid #ffffff;color:#ffffff;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center;${numBadgeBg}">
                   ${markerNum}
                 </span>
-                <span class="font-bold text-white text-[11px] uppercase">Módulo ${f.jaula}</span>
+                <span class="font-bold text-white text-[11px] uppercase">Jaula ${String(f.jaula || '').replace(/^jaula\s*/i, '')}</span>
               </div>
-              <span class="px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${badgeColorStyle}">
+              <span class="px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider border ${badgeColorStyle}">
                 ${badgeText}
               </span>
             </div>
             
-            <div style="display:flex;gap:10px;align-items:flex-start;">
-              <div style="flex:1;">
-                <p class="text-slate-300 text-[10.5px] leading-relaxed">
-                  ${f.observacion}
-                </p>
-                <div class="grid grid-cols-2 gap-1.5 text-[8px] text-slate-400 font-mono mt-2 pt-1 border-t border-cyan-500/5">
-                  <div>Red: <strong>${f.red || redName}</strong></div>
-                  <div>Sección: <strong>${f.seccion}</strong></div>
-                  <div>Profundidad: <strong>${f.profundidad}</strong></div>
-                  <div>Clasificación: <strong>${f.clasificacion}</strong></div>
-                </div>
+            <div>
+              <p class="text-slate-300 text-[10.5px] leading-relaxed">
+                ${f.observacion || 'Sin observación.'}
+              </p>
+              ${f.observacionDespues ? `<p class="text-emerald-300 text-[10px] mt-1"><strong>Reparación:</strong> ${f.observacionDespues}</p>` : ''}
+              <div class="grid grid-cols-2 gap-1.5 text-[8px] text-slate-400 font-mono mt-2 pt-1 border-t border-cyan-500/5">
+                <div>Red: <strong>${f.red || redName}</strong></div>
+                <div>Sección: <strong>${f.seccion}</strong></div>
+                <div>Profundidad: <strong>${f.profundidad}</strong></div>
+                <div>Clasificación: <strong>${f.clasificacion}</strong></div>
               </div>
-              
-              ${f.fotoUrl ? `
-              <div class="relative group rounded-lg overflow-hidden bg-black/40 w-[80px] aspect-video cursor-pointer border ${isRed ? 'border-red-500/50' : 'border-white/10'}" onclick="openFullscreenMedia('${f.fotoUrl}', 'image')">
-                <img src="${f.fotoUrl}" class="w-full h-full object-cover" />
-                <span class="absolute bottom-0.5 left-1 bg-black/75 text-[5px] text-white px-1 rounded font-mono">${f.clasificacion === 'Rotura de Red' ? 'rotura' : 'inspección'}</span>
-              </div>` : ''}
+              ${photosGridHtml}
             </div>
-            ${waBtn}
+            ${actionsBarHtml}
           </div>
         `;
       });
@@ -3722,11 +3759,23 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       }
     }
 
+    let editingTargetReportId = null;
+    let editingTargetFindingId = null;
+    let uploadedAfterPhotoDataUrl = null;
+    let quickAfterTarget = null;
+
     function openAddFindingModalAtNode(node) {
       if (isReadOnlyClientUser()) return;
+      editingTargetReportId = null;
+      editingTargetFindingId = null;
       activeFindingNode = node;
       const modal = document.getElementById('add-finding-modal');
       if (!modal) return;
+
+      const titleEl = document.getElementById('modal-finding-title');
+      if (titleEl) titleEl.innerText = 'Registrar Hallazgo en Malla 3D';
+      const saveBtnEl = document.getElementById('btn-save-finding');
+      if (saveBtnEl) saveBtnEl.innerText = 'Guardar Hallazgo en Malla';
 
       populateCageSelect(node ? node.cageId : null);
 
@@ -3756,8 +3805,12 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
         descInput.value = '';
       }
 
-      // Reset photo upload
+      const obsAfterInput = document.getElementById('form-finding-obs-after');
+      if (obsAfterInput) obsAfterInput.value = '';
+
+      // Reset photo uploads
       clearUploadedFindingPhoto();
+      clearUploadedAfterPhoto();
 
       // Node banner
       const nodeInfoBadge = document.getElementById('modal-node-info');
@@ -3783,7 +3836,274 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       openAddFindingModalAtNode(null);
     }
 
+    function renderExistingPhotoPreview(containerId, photoUrl, clearFnName, labelText) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      if (!photoUrl) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+      }
+      el.innerHTML = `
+        <div class="relative group rounded-lg overflow-hidden border border-cyan-500/40 bg-slate-900/80 p-1.5 flex items-center gap-3">
+          <img src="${photoUrl}" class="w-14 h-14 object-cover rounded-md border border-cyan-500/30 flex-shrink-0" />
+          <div class="flex-1 min-w-0 text-[10px]">
+            <div class="font-bold text-emerald-300 truncate">${labelText}</div>
+            <div class="text-slate-400 text-[9px]">Puedes reemplazarla o eliminarla con ✕</div>
+          </div>
+          <button type="button" onclick="${clearFnName}()" class="text-red-400 hover:text-red-300 p-1 mr-1 border-none bg-transparent cursor-pointer" title="Eliminar fotografía">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      `;
+      el.classList.remove('hidden');
+    }
+
+    function openEditFindingModal(reportId, findingId) {
+      if (isReadOnlyClientUser()) return;
+      const report = (allReports || []).find(r => r.id === reportId);
+      if (!report || !Array.isArray(report.findings)) return;
+      const finding = report.findings.find(f => f.id === findingId);
+      if (!finding) return;
+
+      editingTargetReportId = reportId;
+      editingTargetFindingId = findingId;
+      activeFindingNode = finding.nodePos ? { pos: finding.nodePos } : null;
+
+      const modal = document.getElementById('add-finding-modal');
+      if (!modal) return;
+
+      const titleEl = document.getElementById('modal-finding-title');
+      if (titleEl) titleEl.innerText = 'Editar Registro / Fotografías';
+      const saveBtnEl = document.getElementById('btn-save-finding');
+      if (saveBtnEl) saveBtnEl.innerText = 'Guardar Cambios';
+
+      const cleanCage = String(finding.jaula || '').replace(/^jaula\s*/i, '').trim();
+      populateCageSelect(cleanCage);
+
+      const dateInput = document.getElementById('form-finding-date');
+      if (dateInput) dateInput.value = report.fecha || selectedCalendarDate || getTodayIsoDate();
+
+      const pilotoInput = document.getElementById('form-finding-piloto');
+      if (pilotoInput) pilotoInput.value = finding.piloto || report.piloto || getActiveUserName() || '';
+
+      const seccionSelect = document.getElementById('form-finding-seccion');
+      if (seccionSelect && finding.seccion) seccionSelect.value = finding.seccion;
+
+      const clasifSelect = document.getElementById('form-finding-clasificacion');
+      if (clasifSelect && finding.clasificacion) clasifSelect.value = finding.clasificacion;
+
+      const depthInput = document.getElementById('form-finding-profundidad');
+      if (depthInput) depthInput.value = finding.profundidad || '';
+
+      const descInput = document.getElementById('form-finding-observacion');
+      if (descInput) descInput.value = finding.observacion || '';
+
+      const obsAfterInput = document.getElementById('form-finding-obs-after');
+      if (obsAfterInput) obsAfterInput.value = finding.observacionDespues || '';
+
+      clearUploadedFindingPhoto();
+      clearUploadedAfterPhoto();
+
+      if (finding.fotoUrl) {
+        uploadedFindingPhotoDataUrl = finding.fotoUrl;
+        renderExistingPhotoPreview('form-finding-file-preview', finding.fotoUrl, 'clearUploadedFindingPhoto', '✓ Fotografía ANTES cargada');
+      }
+      if (finding.fotoDespuesUrl) {
+        uploadedAfterPhotoDataUrl = finding.fotoDespuesUrl;
+        renderExistingPhotoPreview('form-finding-after-preview', finding.fotoDespuesUrl, 'clearUploadedAfterPhoto', '✓ Fotografía DESPUÉS (Reparación) cargada');
+      }
+
+      const nodeInfoBadge = document.getElementById('modal-node-info');
+      if (nodeInfoBadge) nodeInfoBadge.classList.add('hidden');
+
+      modal.classList.remove('hidden');
+    }
+
+    function clearUploadedAfterPhoto() {
+      uploadedAfterPhotoDataUrl = null;
+      const fileInput = document.getElementById('form-finding-after-file');
+      if (fileInput) fileInput.value = '';
+      const previewContainer = document.getElementById('form-finding-after-preview');
+      if (previewContainer) {
+        previewContainer.classList.add('hidden');
+        previewContainer.innerHTML = '';
+      }
+    }
+
+    function handleAfterPhotoFileUpload(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const rawDataUrl = e.target.result;
+        uploadedAfterPhotoDataUrl = rawDataUrl;
+
+        const previewContainer = document.getElementById('form-finding-after-preview');
+        if (previewContainer) {
+          previewContainer.innerHTML = `
+            <div class="relative group rounded-lg overflow-hidden border border-emerald-500/40 bg-slate-900/80 p-1.5 flex items-center gap-3">
+              <img src="${rawDataUrl}" class="w-14 h-14 object-cover rounded-md border border-emerald-500/30 flex-shrink-0" />
+              <div class="flex-1 min-w-0 text-[10px]">
+                <div class="font-bold text-emerald-300 truncate">${file.name}</div>
+                <div id="visor-after-upload-status" class="text-emerald-400 font-bold mt-0.5 flex items-center gap-1">
+                  <span>⏳</span> Subiendo foto DESPUÉS...
+                </div>
+              </div>
+              <button type="button" onclick="clearUploadedAfterPhoto()" class="text-red-400 hover:text-red-300 p-1 mr-1 border-none bg-transparent cursor-pointer" title="Eliminar foto">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+          `;
+          previewContainer.classList.remove('hidden');
+        }
+
+        window.__pendingVisorAfterUpload = (async () => {
+          try {
+            const optimized = await compressImageDataUrlForUpload(rawDataUrl);
+            uploadedAfterPhotoDataUrl = optimized;
+            const resp = await fetch('/api/upload-image', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ dataUrl: optimized, filename: 'despues_' + file.name })
+            });
+            if (resp.ok) {
+              const upData = await resp.json();
+              if (upData && upData.url) {
+                uploadedAfterPhotoDataUrl = upData.url;
+                const st = document.getElementById('visor-after-upload-status');
+                if (st) st.innerHTML = '<span>✓</span> Foto DESPUÉS guardada en servidor';
+              }
+            }
+          } catch (err) {
+            console.warn('Error subiendo foto DESPUÉS:', err);
+          } finally {
+            window.__pendingVisorAfterUpload = null;
+          }
+        })();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function persistVisorReportToDb(report) {
+      const email = getActiveUserEmail();
+      try {
+        localStorage.setItem('subvision_rov_reports_cache', JSON.stringify(allReports));
+        localStorage.setItem(`subvision_rov_reports_${email}`, JSON.stringify(allReports));
+      } catch {}
+
+      try {
+        const dbResp = await fetch('/api/db', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'upsert_report', report })
+        });
+        if (dbResp.ok) return true;
+      } catch {}
+
+      if (pbVisorClient) {
+        try {
+          const payload = {
+            fecha: report.fecha,
+            nombre: report.nombre,
+            jefe_centro: report.jefeCentro || 'Por asignar',
+            piloto: report.piloto || 'Piloto ROV',
+            empresa: report.empresa || 'SERVIROV',
+            puerto: report.puerto || 'Abierto',
+            redes: report.redes || '',
+            centro_id: report.centroId || '',
+            user_email: report.userEmail || email,
+            findings: report.findings || [],
+            estado_hallazgo: report.estadoHallazgo || 'pendiente'
+          };
+          await pbVisorClient.collection('rov_reports').update(report.id, payload);
+          return true;
+        } catch {}
+      }
+      return false;
+    }
+
+    function triggerQuickAfterPhoto(reportId, findingId) {
+      if (isReadOnlyClientUser()) return;
+      quickAfterTarget = { reportId, findingId };
+      const inp = document.getElementById('quick-after-photo-input');
+      if (inp) {
+        inp.value = '';
+        inp.click();
+      }
+    }
+
+    async function handleQuickAfterPhotoSelected(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file || !quickAfterTarget) return;
+      const { reportId, findingId } = quickAfterTarget;
+      quickAfterTarget = null;
+
+      const report = (allReports || []).find(r => r.id === reportId);
+      if (!report || !Array.isArray(report.findings)) return;
+      const finding = report.findings.find(f => f.id === findingId);
+      if (!finding) return;
+
+      showSuccessToast('Optimizando y subiendo fotografía DESPUÉS...');
+
+      const reader = new FileReader();
+      reader.onload = async function(e) {
+        try {
+          const optimized = await compressImageDataUrlForUpload(e.target.result);
+          let finalUrl = optimized;
+          const resp = await fetch('/api/upload-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dataUrl: optimized, filename: 'despues_' + file.name })
+          });
+          if (resp.ok) {
+            const upData = await resp.json();
+            if (upData && upData.url) finalUrl = upData.url;
+          }
+          finding.fotoDespuesUrl = finalUrl;
+          finding.fechaReparacion = getTodayIsoDate();
+          await persistVisorReportToDb(report);
+          render3DMarkers(allReports);
+          openDrawerForReport(report.id, finding.id);
+          showSuccessToast('Fotografía DESPUÉS (reparación) guardada correctamente.');
+        } catch (err) {
+          console.error('Error guardando foto DESPUÉS:', err);
+          alert('No se pudo subir la fotografía DESPUÉS. Intenta nuevamente.');
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function deleteFindingFromVisor(reportId, findingId) {
+      if (isReadOnlyClientUser()) return;
+      const report = (allReports || []).find(r => r.id === reportId);
+      if (!report || !Array.isArray(report.findings)) return;
+      const target = report.findings.find(f => f.id === findingId);
+      if (!target) return;
+
+      if (!window.confirm(`¿Seguro que deseas eliminar este registro de Jaula ${target.jaula} (${target.seccion || ''}) y su fotografía?`)) {
+        return;
+      }
+
+      report.findings = report.findings.filter(f => f.id !== findingId);
+      report.redes = report.findings.length > 0
+        ? `Inspección diaria (${report.findings.length} hallazgos registrados)`
+        : 'Inspección diaria sin registros';
+
+      await persistVisorReportToDb(report);
+      render3DMarkers(allReports);
+      if (report.findings.length > 0) {
+        openDrawerForReport(report.id, report.findings[0].id);
+      } else {
+        closeDrawer();
+      }
+      showSuccessToast('Registro y fotografía eliminados.');
+    }
+
     function closeAddFindingModal() {
+      editingTargetReportId = null;
+      editingTargetFindingId = null;
       const modal = document.getElementById('add-finding-modal');
       if (modal) modal.classList.add('hidden');
     }
@@ -3929,9 +4249,12 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
     async function saveFindingFromVisor() {
       if (isReadOnlyClientUser()) return;
-      // Esperar a que termine la compresión y subida de la foto al servidor antes de guardar el hallazgo
+      // Esperar a que terminen las subidas de fotos ANTES y DESPUÉS antes de guardar
       if (window.__pendingVisorPhotoUpload) {
         try { await window.__pendingVisorPhotoUpload; } catch {}
+      }
+      if (window.__pendingVisorAfterUpload) {
+        try { await window.__pendingVisorAfterUpload; } catch {}
       }
       const dateVal = document.getElementById('form-finding-date').value;
       const jaulaVal = document.getElementById('form-finding-jaula').value;
@@ -3939,12 +4262,50 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       const clasificacionVal = document.getElementById('form-finding-clasificacion').value;
       const profundidadVal = document.getElementById('form-finding-profundidad').value || '15 metros';
       const observacionVal = document.getElementById('form-finding-observacion').value || 'Inspección de malla sin hallazgos estructurales.';
+      const obsAfterVal = document.getElementById('form-finding-obs-after') ? document.getElementById('form-finding-obs-after').value.trim() : '';
       const fotoVal = uploadedFindingPhotoDataUrl || '';
+      const fotoDespuesVal = uploadedAfterPhotoDataUrl || '';
       const pilotoVal = (document.getElementById('form-finding-piloto') ? document.getElementById('form-finding-piloto').value : '') || getActiveUserName() || 'Piloto ROV';
       
       if (!dateVal) {
         alert('Por favor ingrese una fecha válida.');
         return;
+      }
+
+      // MODO EDICIÓN: actualizar el registro existente in-place
+      if (editingTargetReportId && editingTargetFindingId) {
+        const targetRep = (allReports || []).find(r => r.id === editingTargetReportId);
+        if (targetRep && Array.isArray(targetRep.findings)) {
+          const targetF = targetRep.findings.find(f => f.id === editingTargetFindingId);
+          if (targetF) {
+            targetF.jaula = jaulaVal;
+            targetF.seccion = seccionVal;
+            targetF.clasificacion = clasificacionVal;
+            targetF.profundidad = profundidadVal;
+            targetF.observacion = observacionVal;
+            targetF.piloto = pilotoVal;
+            targetF.fotoUrl = fotoVal;
+            if (fotoDespuesVal) {
+              targetF.fotoDespuesUrl = fotoDespuesVal;
+              targetF.fechaReparacion = targetF.fechaReparacion || getTodayIsoDate();
+            } else {
+              delete targetF.fotoDespuesUrl;
+              delete targetF.fechaReparacion;
+            }
+            if (obsAfterVal) {
+              targetF.observacionDespues = obsAfterVal;
+            } else {
+              delete targetF.observacionDespues;
+            }
+
+            await persistVisorReportToDb(targetRep);
+            render3DMarkers(allReports);
+            closeAddFindingModal();
+            openDrawerForReport(targetRep.id, targetF.id);
+            showSuccessToast('Registro y fotografías actualizados correctamente.');
+            return;
+          }
+        }
       }
 
       const email = getActiveUserEmail();
@@ -3972,6 +4333,8 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
         clasificacion: clasificacionVal,
         observacion: observacionVal,
         fotoUrl: fotoVal,
+        ...(fotoDespuesVal ? { fotoDespuesUrl: fotoDespuesVal, fechaReparacion: dateVal } : {}),
+        ...(obsAfterVal ? { observacionDespues: obsAfterVal } : {}),
         profundidad: profundidadVal,
         piloto: pilotoVal,
         nodePos: activeFindingNode ? {
@@ -4086,11 +4449,14 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
     window.onload = init;
   </script>
-  <!-- Modern Modal for Adding Findings -->
+  <!-- Hidden Quick Upload Input for DESPUÉS (Reparación) Photo -->
+  <input type="file" id="quick-after-photo-input" accept="image/*" class="hidden" onchange="handleQuickAfterPhotoSelected(event)" />
+
+  <!-- Modern Modal for Adding / Editing Findings -->
   <div id="add-finding-modal" class="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/80 backdrop-blur-xs hidden p-4">
     <div class="bg-[#0b1329]/95 text-slate-100 rounded-xl border border-cyan-500/20 w-full max-w-md overflow-hidden flex flex-col relative font-sans shadow-2xl animate-scale-in max-h-[90vh]">
       <div class="bg-slate-950/50 px-4 py-3 flex items-center justify-between border-b border-cyan-500/10">
-        <span class="text-[10px] font-bold text-cyan-400 uppercase tracking-widest font-mono">Registrar Hallazgo en Malla 3D</span>
+        <span id="modal-finding-title" class="text-[10px] font-bold text-cyan-400 uppercase tracking-widest font-mono">Registrar Hallazgo en Malla 3D</span>
         <button onclick="closeAddFindingModal()" class="p-1 rounded-full text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors cursor-pointer border-none bg-transparent">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
@@ -4152,10 +4518,10 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
           <textarea id="form-finding-observacion" rows="2" placeholder="Detalle técnico observado en la relinga o paño..." class="w-full bg-slate-950/40 border border-cyan-500/10 focus:border-cyan-500/30 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all resize-none placeholder:text-slate-650"></textarea>
         </div>
 
-        <!-- Real Pilot Photo Upload Section -->
+        <!-- Real Pilot Photo Upload Section (ANTES) -->
         <div>
           <div class="flex items-center justify-between mb-1">
-            <label class="block text-slate-400 font-bold text-[9px] uppercase tracking-wider">Fotografía Capturada por el Piloto</label>
+            <label class="block text-slate-400 font-bold text-[9px] uppercase tracking-wider">Fotografía Inicial (ANTES)</label>
             <span class="text-[9px] text-cyan-400 font-mono">JPG / PNG / WebP</span>
           </div>
 
@@ -4166,12 +4532,33 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
             <button type="button" onclick="document.getElementById('form-finding-file').click()" class="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-dashed border-cyan-500/40 hover:border-cyan-400 bg-cyan-950/20 hover:bg-cyan-900/30 text-cyan-300 text-xs font-bold transition-all cursor-pointer">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              <span>Subir Fotografía Real del ROV</span>
+              <span>Subir / Reemplazar Foto ANTES</span>
             </button>
           </div>
         </div>
 
-        <button onclick="saveFindingFromVisor()" class="w-full mt-2 py-2 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-600 hover:to-blue-600 text-slate-950 font-black rounded-lg transition-all border-none cursor-pointer">
+        <!-- Optional Repair Photo Upload Section (DESPUÉS) -->
+        <div class="pt-2 border-t border-cyan-500/10">
+          <div class="flex items-center justify-between mb-1">
+            <label class="block text-emerald-400 font-bold text-[9px] uppercase tracking-wider">Fotografía de Reparación (DESPUÉS — Opcional)</label>
+            <span class="text-[9px] text-emerald-400/70 font-mono">Antes / Después</span>
+          </div>
+
+          <input type="file" id="form-finding-after-file" accept="image/*" class="hidden" onchange="handleAfterPhotoFileUpload(event)" />
+
+          <div class="space-y-2">
+            <div id="form-finding-after-preview" class="hidden"></div>
+
+            <button type="button" onclick="document.getElementById('form-finding-after-file').click()" class="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-dashed border-emerald-500/40 hover:border-emerald-400 bg-emerald-950/20 hover:bg-emerald-900/30 text-emerald-300 text-xs font-bold transition-all cursor-pointer">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Subir / Reemplazar Foto DESPUÉS (Reparado)</span>
+            </button>
+
+            <input type="text" id="form-finding-obs-after" placeholder="Nota de reparación opcional (ej: Paño cosido y revisado OK)" class="w-full bg-slate-950/40 border border-emerald-500/20 focus:border-emerald-400/50 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all text-[11px] placeholder:text-slate-500" />
+          </div>
+        </div>
+
+        <button id="btn-save-finding" onclick="saveFindingFromVisor()" class="w-full mt-2 py-2 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-600 hover:to-blue-600 text-slate-950 font-black rounded-lg transition-all border-none cursor-pointer">
           Guardar Hallazgo en Malla
         </button>
       </div>

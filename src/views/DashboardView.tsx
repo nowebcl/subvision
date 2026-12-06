@@ -96,6 +96,78 @@ export const DashboardView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingReportId, setEditingReportId] = useState<string | null>(null);
   const [formFindings, setFormFindings] = useState<any[]>([]);
+  const [uploadingFindingIdx, setUploadingFindingIdx] = useState<string | null>(null);
+
+  const handleUploadFindingPhotoInModal = async (
+    idx: number,
+    slot: 'fotoUrl' | 'fotoDespuesUrl',
+    file: File
+  ) => {
+    const key = `${idx}-${slot}`;
+    setUploadingFindingIdx(key);
+    try {
+      const rawUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+        reader.readAsDataURL(file);
+      });
+
+      const compressedUrl: string = await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1600;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+            else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d')?.drawImage(img, 0, 0, w, h);
+          const out = canvas.toDataURL('image/jpeg', 0.82);
+          resolve(out && out.length < rawUrl.length ? out : rawUrl);
+        };
+        img.onerror = () => resolve(rawUrl);
+        img.src = rawUrl;
+      });
+
+      let finalUrl = compressedUrl;
+      const resp = await fetch('/api/upload-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataUrl: compressedUrl,
+          filename: `${slot === 'fotoDespuesUrl' ? 'despues_' : 'antes_'}${file.name}`
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data?.url) finalUrl = data.url;
+      }
+
+      setFormFindings(prev =>
+        prev.map((item, i) => {
+          if (i !== idx) return item;
+          if (slot === 'fotoDespuesUrl') {
+            return {
+              ...item,
+              fotoDespuesUrl: finalUrl,
+              fechaReparacion: item.fechaReparacion || new Date().toISOString().substring(0, 10)
+            };
+          }
+          return { ...item, fotoUrl: finalUrl };
+        })
+      );
+    } catch (err) {
+      console.error('Error subiendo fotografía desde Editar Informe:', err);
+      alert('No se pudo subir la fotografía. Intente nuevamente.');
+    } finally {
+      setUploadingFindingIdx(null);
+    }
+  };
   const [formFecha, setFormFecha] = useState(new Date().toISOString().substring(0, 10));
   const [formNombre, setFormNombre] = useState('INFORME DIARIO');
   const [formJefe, setFormJefe] = useState('NN');
@@ -2271,44 +2343,151 @@ export const DashboardView: React.FC = () => {
                       Este informe aún no tiene hallazgos registrados desde el Visor 3D.
                     </div>
                   ) : (
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                       {formFindings.map((f, idx) => {
                         const checked = f.incluidoEnInforme !== false;
+                        const isUploadingBefore = uploadingFindingIdx === `${idx}-fotoUrl`;
+                        const isUploadingAfter = uploadingFindingIdx === `${idx}-fotoDespuesUrl`;
                         return (
-                          <label
+                          <div
                             key={f.id || idx}
-                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                            className={`p-2.5 rounded-xl border transition-all space-y-2 ${
                               checked
-                                ? 'bg-cyan-50/50 border-cyan-200/70 text-slate-800'
-                                : 'bg-slate-50 border-slate-100 text-slate-400 opacity-70'
+                                ? 'bg-cyan-50/40 border-cyan-200/70 text-slate-800'
+                                : 'bg-slate-50 border-slate-100 text-slate-400 opacity-75'
                             }`}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => {
-                                setFormFindings(prev =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, incluidoEnInforme: !checked } : item
-                                  )
-                                );
-                              }}
-                              className="mt-0.5 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
-                            />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-[11px] truncate">
-                                  Jaula {String(f.jaula || '').replace(/jaula/i, '').trim()} · {f.seccion || 'Sección'}
-                                </span>
-                                <span className="text-[9px] font-mono text-slate-500 shrink-0">
-                                  {f.profundidad || '-'}
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-slate-500 truncate">
-                                {f.clasificacion ? `${f.clasificacion}: ` : ''}{f.observacion || 'Sin descripción'}
+                            <div className="flex items-start gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setFormFindings(prev =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, incluidoEnInforme: !checked } : item
+                                    )
+                                  );
+                                }}
+                                className="mt-0.5 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-[11px] truncate">
+                                    Jaula {String(f.jaula || '').replace(/jaula/i, '').trim()} · {f.seccion || 'Sección'}
+                                  </span>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span className="text-[9px] font-mono text-slate-500">
+                                      {f.profundidad || '-'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (window.confirm(`¿Eliminar este registro de Jaula ${f.jaula} y sus fotografías?`)) {
+                                          setFormFindings(prev => prev.filter((_, i) => i !== idx));
+                                        }
+                                      }}
+                                      className="text-[9px] font-bold text-red-500 hover:text-red-700 px-1.5 py-0.5 rounded hover:bg-red-50 transition-colors"
+                                      title="Eliminar este hallazgo"
+                                    >
+                                      Eliminar
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="text-[10px] text-slate-500 truncate">
+                                  {f.clasificacion ? `${f.clasificacion}: ` : ''}{f.observacion || 'Sin descripción'}
+                                </div>
                               </div>
                             </div>
-                          </label>
+
+                            {/* Fotografías ANTES y DESPUÉS (reemplazar / agregar / eliminar) */}
+                            <div className="grid grid-cols-2 gap-2 pl-5">
+                              {/* Foto ANTES */}
+                              <div className="bg-white border border-slate-200/80 rounded-lg p-1.5 space-y-1">
+                                <div className="flex items-center justify-between text-[9px] font-bold text-slate-500 uppercase">
+                                  <span>{f.fotoDespuesUrl ? 'Foto ANTES' : 'Foto ROV'}</span>
+                                  {f.fotoUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setFormFindings(prev =>
+                                          prev.map((item, i) => (i === idx ? { ...item, fotoUrl: '' } : item))
+                                        )
+                                      }
+                                      className="text-red-500 hover:text-red-700 font-bold"
+                                      title="Quitar fotografía"
+                                    >
+                                      Quitar
+                                    </button>
+                                  )}
+                                </div>
+                                {f.fotoUrl ? (
+                                  <img src={f.fotoUrl} alt="Foto antes" className="w-full h-14 object-cover rounded border border-slate-100" />
+                                ) : (
+                                  <div className="w-full h-14 rounded bg-slate-50 border border-dashed border-slate-200 flex items-center justify-center text-[9px] text-slate-400">
+                                    Sin foto
+                                  </div>
+                                )}
+                                <label className="block text-center text-[9px] font-bold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 rounded py-1 cursor-pointer transition-colors">
+                                  {isUploadingBefore ? 'Subiendo...' : (f.fotoUrl ? 'Cambiar foto' : '+ Subir foto')}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={isUploadingBefore}
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) handleUploadFindingPhotoInModal(idx, 'fotoUrl', file);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </div>
+
+                              {/* Foto DESPUÉS (Reparación) */}
+                              <div className="bg-white border border-emerald-200/80 rounded-lg p-1.5 space-y-1">
+                                <div className="flex items-center justify-between text-[9px] font-bold text-emerald-700 uppercase">
+                                  <span>DESPUÉS (Rep.)</span>
+                                  {f.fotoDespuesUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setFormFindings(prev =>
+                                          prev.map((item, i) =>
+                                            i === idx ? { ...item, fotoDespuesUrl: '', fechaReparacion: '' } : item
+                                          )
+                                        )
+                                      }
+                                      className="text-red-500 hover:text-red-700 font-bold"
+                                      title="Quitar foto DESPUÉS"
+                                    >
+                                      Quitar
+                                    </button>
+                                  )}
+                                </div>
+                                {f.fotoDespuesUrl ? (
+                                  <img src={f.fotoDespuesUrl} alt="Foto después" className="w-full h-14 object-cover rounded border border-emerald-100" />
+                                ) : (
+                                  <div className="w-full h-14 rounded bg-emerald-50/30 border border-dashed border-emerald-200 flex items-center justify-center text-[9px] text-emerald-600/70">
+                                    Opcional
+                                  </div>
+                                )}
+                                <label className="block text-center text-[9px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded py-1 cursor-pointer transition-colors">
+                                  {isUploadingAfter ? 'Subiendo...' : (f.fotoDespuesUrl ? 'Cambiar DESPUÉS' : '+ Foto DESPUÉS')}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={isUploadingAfter}
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) handleUploadFindingPhotoInModal(idx, 'fotoDespuesUrl', file);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            </div>
+                          </div>
                         );
                       })}
                     </div>

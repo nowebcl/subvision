@@ -155,6 +155,10 @@ export async function generateOfficialRovReportPdf(
  * cuando el piloto escribe frases negativas como "sin roturas", "sin fisuras" o clasificación "Sin Hallazgos".
  */
 function isFindingTrulyCritical(f: ROVFinding): boolean {
+  // Si ya tiene fotografía DESPUÉS (reparación acreditada), ya no es una alerta crítica abierta
+  if (f.fotoDespuesUrl) {
+    return false;
+  }
   const clasif = (f.clasificacion || '').toLowerCase().trim();
   if (/sin\s*hallazgo|conforme|óptimo|optimo|sin\s*novedad|normal|limpio/i.test(clasif)) {
     return false;
@@ -463,7 +467,10 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
     // Cada profundidad / fotografía de esta misma jaula dentro de su grupo
     for (let idx = 0; idx < group.items.length; idx++) {
       const f = group.items[idx];
-      if (cursorY + rowH > pageHeight - 20) {
+      const hasBothPhotos = Boolean(f.fotoUrl && f.fotoDespuesUrl);
+      const thisRowH = hasBothPhotos ? 46 : 34;
+
+      if (cursorY + thisRowH > pageHeight - 20) {
         doc.addPage();
         cursorY = 18;
         // Repetir pequeño título de continuación de jaula si saltó de página
@@ -475,61 +482,131 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
       }
 
       const itemCritical = isFindingTrulyCritical(f);
-      doc.setDrawColor(itemCritical ? 248 : 226, itemCritical ? 113 : 232, itemCritical ? 113 : 240);
+      const itemRepaired = Boolean(f.fotoDespuesUrl);
+      doc.setDrawColor(
+        itemCritical ? 248 : itemRepaired ? 16 : 226,
+        itemCritical ? 113 : itemRepaired ? 185 : 232,
+        itemCritical ? 113 : itemRepaired ? 129 : 240
+      );
       doc.setFillColor(255, 255, 255);
-      doc.roundedRect(margin, cursorY, cardW, rowH - 2, 1.5, 1.5, 'FD');
+      doc.roundedRect(margin, cursorY, cardW, thisRowH - 2, 1.5, 1.5, 'FD');
 
       const textX = margin + 3.5;
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.8);
-      doc.setTextColor(15, 23, 42);
-      doc.text(
-        `${f.seccion || 'Red Pecera'}  •  Profundidad: ${f.profundidad || 'No especificada'}`,
-        textX,
-        cursorY + 6
-      );
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.3);
-      doc.setTextColor(itemCritical ? 185 : 71, itemCritical ? 28 : 85, itemCritical ? 28 : 105);
-      doc.text(`Estado: ${f.clasificacion || 'Sin Hallazgos'}`, textX, cursorY + 11.5);
+      if (hasBothPhotos) {
+        // MODO COMPARATIVO ANTES / DESPUÉS (2 fotografías lado a lado)
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${f.seccion || 'Red Pecera'}  •  Profundidad: ${f.profundidad || 'No especificada'}  •  REPARADO (ANTES / DESPUÉS)`,
+          textX,
+          cursorY + 5.5
+        );
 
-      doc.setTextColor(51, 65, 85);
-      const wrappedObs = doc.splitTextToSize(`Observación: ${f.observacion || 'Sin novedades.'}`, cardW - 60);
-      doc.text(wrappedObs.slice(0, 3), textX, cursorY + 17);
-
-      // Fotografía real a la derecha (solo si existe fotoUrl real)
-      const imgWidth = 48;
-      const imgHeight = 27;
-      const imgX = pageWidth - margin - imgWidth - 2.5;
-      const imgY = cursorY + 2.5;
-
-      const loadedImg = f.fotoUrl ? await loadImageAsBase64(f.fotoUrl) : null;
-      if (loadedImg) {
-        try {
-          doc.addImage(loadedImg.dataUrl, loadedImg.format, imgX, imgY, imgWidth, imgHeight);
-          // Banda OSD sutil con fecha y cota
-          doc.setFillColor(8, 17, 36);
-          doc.rect(imgX, imgY, imgWidth, 4, 'F');
-          doc.setTextColor(255, 255, 255);
-          doc.setFont('courier', 'bold');
-          doc.setFontSize(5.2);
-          doc.text(`${reportDate} ${group.cageTitle} ${f.profundidad || ''}`.trim(), imgX + 1.5, imgY + 2.9);
-        } catch {
-          doc.setFillColor(241, 245, 249);
-          doc.rect(imgX, imgY, imgWidth, imgHeight, 'F');
-        }
-      } else {
-        doc.setFillColor(248, 250, 252);
-        doc.setDrawColor(226, 232, 240);
-        doc.rect(imgX, imgY, imgWidth, imgHeight, 'FD');
-        doc.setTextColor(148, 163, 184);
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.5);
-        doc.text('Sin fotografía adjunta', imgX + imgWidth / 2, imgY + imgHeight / 2 + 1, { align: 'center' });
+        doc.setFontSize(7.1);
+        doc.setTextColor(51, 65, 85);
+        const obsFull = `${f.observacion || 'Sin novedades.'}${f.observacionDespues ? `  |  Reparación: ${f.observacionDespues}` : ''}`;
+        const wrappedTop = doc.splitTextToSize(obsFull, cardW - 7);
+        doc.text(wrappedTop.slice(0, 2), textX, cursorY + 10.5);
+
+        const pairW = (cardW - 11) / 2;
+        const pairH = 26;
+        const pairY = cursorY + 16;
+
+        const imgBefore = await loadImageAsBase64(f.fotoUrl);
+        const imgAfter = await loadImageAsBase64(f.fotoDespuesUrl!);
+
+        // Foto ANTES (izquierda)
+        const leftX = margin + 3.5;
+        if (imgBefore) {
+          try {
+            doc.addImage(imgBefore.dataUrl, imgBefore.format, leftX, pairY, pairW, pairH);
+          } catch {}
+        }
+        doc.setFillColor(127, 29, 29);
+        doc.rect(leftX, pairY, pairW, 4.2, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('courier', 'bold');
+        doc.setFontSize(5.5);
+        doc.text(`ANTES · ${reportDate} · ${group.cageTitle} ${f.profundidad || ''}`.trim(), leftX + 2, pairY + 3);
+
+        // Foto DESPUÉS (derecha)
+        const rightX = leftX + pairW + 4;
+        if (imgAfter) {
+          try {
+            doc.addImage(imgAfter.dataUrl, imgAfter.format, rightX, pairY, pairW, pairH);
+          } catch {}
+        }
+        doc.setFillColor(6, 95, 70);
+        doc.rect(rightX, pairY, pairW, 4.2, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('courier', 'bold');
+        doc.setFontSize(5.5);
+        doc.text(`DESPUÉS (REPARADO) · ${f.fechaReparacion || reportDate} · ${group.cageTitle}`.trim(), rightX + 2, pairY + 3);
+      } else {
+        // MODO ESTÁNDAR (1 fotografía o sin foto)
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${f.seccion || 'Red Pecera'}  •  Profundidad: ${f.profundidad || 'No especificada'}`,
+          textX,
+          cursorY + 6
+        );
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.3);
+        doc.setTextColor(
+          itemCritical ? 185 : itemRepaired ? 5 : 71,
+          itemCritical ? 28 : itemRepaired ? 150 : 85,
+          itemCritical ? 28 : itemRepaired ? 105 : 105
+        );
+        doc.text(
+          `Estado: ${itemRepaired ? 'Reparado / Solucionado' : (f.clasificacion || 'Sin Hallazgos')}`,
+          textX,
+          cursorY + 11.5
+        );
+
+        doc.setTextColor(51, 65, 85);
+        const wrappedObs = doc.splitTextToSize(`Observación: ${f.observacion || 'Sin novedades.'}`, cardW - 60);
+        doc.text(wrappedObs.slice(0, 3), textX, cursorY + 17);
+
+        // Fotografía real a la derecha (ANTES o DESPUÉS si solo hay una)
+        const singleUrl = f.fotoUrl || f.fotoDespuesUrl || '';
+        const imgWidth = 48;
+        const imgHeight = 27;
+        const imgX = pageWidth - margin - imgWidth - 2.5;
+        const imgY = cursorY + 2.5;
+
+        const loadedImg = singleUrl ? await loadImageAsBase64(singleUrl) : null;
+        if (loadedImg) {
+          try {
+            doc.addImage(loadedImg.dataUrl, loadedImg.format, imgX, imgY, imgWidth, imgHeight);
+            doc.setFillColor(itemRepaired && !f.fotoUrl ? 6 : 8, itemRepaired && !f.fotoUrl ? 95 : 17, itemRepaired && !f.fotoUrl ? 70 : 36);
+            doc.rect(imgX, imgY, imgWidth, 4, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('courier', 'bold');
+            doc.setFontSize(5.2);
+            const tagPrefix = itemRepaired && !f.fotoUrl ? 'DESPUÉS' : reportDate;
+            doc.text(`${tagPrefix} ${group.cageTitle} ${f.profundidad || ''}`.trim(), imgX + 1.5, imgY + 2.9);
+          } catch {
+            doc.setFillColor(241, 245, 249);
+            doc.rect(imgX, imgY, imgWidth, imgHeight, 'F');
+          }
+        } else {
+          doc.setFillColor(248, 250, 252);
+          doc.setDrawColor(226, 232, 240);
+          doc.rect(imgX, imgY, imgWidth, imgHeight, 'FD');
+          doc.setTextColor(148, 163, 184);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.5);
+          doc.text('Sin fotografía adjunta', imgX + imgWidth / 2, imgY + imgHeight / 2 + 1, { align: 'center' });
+        }
       }
 
-      cursorY += rowH;
+      cursorY += thisRowH;
     }
 
     cursorY += 3;

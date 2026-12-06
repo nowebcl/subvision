@@ -59,6 +59,9 @@ export interface ROVFinding {
   clasificacion: string;
   observacion: string;
   fotoUrl: string;
+  fotoDespuesUrl?: string;
+  fechaReparacion?: string;
+  observacionDespues?: string;
   profundidad: string;
   incluidoEnInforme?: boolean;
 }
