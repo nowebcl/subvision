@@ -66,25 +66,24 @@ async function buildLivePocketBaseContext(centerId) {
         correo: u.email
       })),
       totalInformesROV: reports.length,
-      informesROV: reports.slice(0, 40).map(r => ({
-        id: r.id,
-        fecha: r.fecha,
-        nombre: r.nombre,
-        piloto: r.piloto,
-        puerto: r.puerto,
-        estadoHallazgo: r.estadoHallazgo,
-        redes: r.redes,
-        hallazgos: (r.findings || []).map(f => ({
-          jaula: f.jaula,
-          seccion: f.seccion,
-          clasificacion: f.clasificacion,
-          profundidad: f.profundidad,
-          observacion: f.observacion
-        }))
-      }))
+      informesROV: reports.slice(0, 30).map(r => {
+        const fList = Array.isArray(r.findings) ? r.findings : [];
+        return {
+          fecha: r.fecha,
+          nombre: r.nombre,
+          piloto: r.piloto,
+          jefeCentro: r.jefeCentro,
+          puerto: r.puerto,
+          estado: r.estadoHallazgo || 'pendiente',
+          totalRegistros: fList.length,
+          resumenRegistros: fList.slice(0, 25).map(f =>
+            `J${String(f.jaula || '').replace(/^jaula\s*/i, '')} ${f.seccion || ''} ${f.profundidad || ''}: ${f.clasificacion || 'Sin Hallazgos'}${f.fotoDespuesUrl ? ' [REPARADO]' : ''} - ${(f.observacion || '').slice(0, 90)}`
+          )
+        };
+      })
     };
 
-    return `\n\n=== BASE DE DATOS EN VIVO (POCKETBASE) ===\n${JSON.stringify(summary, null, 2)}\n=== FIN DATOS POCKETBASE ===\n`;
+    return `\n\n=== BASE DE DATOS EN VIVO (POCKETBASE) ===\n${JSON.stringify(summary)}\n=== FIN DATOS POCKETBASE ===\n`;
   } catch (err) {
     console.warn('[SUBVISION Chat] No se pudo consultar PocketBase en vivo:', err.message);
     return '';
@@ -125,13 +124,13 @@ export default async function handler(req, res) {
   const groqKey = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY;
   const deepseekKey = process.env.DEEPSEEK_API_KEY;
 
-  // 1. PRIORIDAD 1: GROQ API (ultra-rápido < 1.5s, capa gratuita, sin 503 de alta demanda)
+  // 1. PRIORIDAD 1: GROQ API (ultra-rápido < 1.5s, capa gratuita)
   if (groqKey) {
-    const groqModels = ['openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
+    const groqModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
     for (const groqModel of groqModels) {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
+        const timer = setTimeout(() => controller.abort(), 7000);
         const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: {
@@ -145,7 +144,7 @@ export default async function handler(req, res) {
               ...conversationMessages
             ],
             temperature: Number(temperature ?? 0.2),
-            max_tokens: 1000
+            max_tokens: 900
           }),
           signal: controller.signal
         }).finally(() => clearTimeout(timer));
@@ -171,57 +170,54 @@ export default async function handler(req, res) {
     }
   }
 
-  // 2. PRIORIDAD 2 / RESPALDO: GOOGLE GEMINI API (con timeout estricto de 6s para no colgar la UI)
+  // 2. PRIORIDAD 2 / RESPALDO: GOOGLE GEMINI API (modelos flash-lite activos y rápidos)
   if (geminiKey) {
-    const requestedGemini = String(model || '');
-    const targetGeminiModel =
-      requestedGemini.startsWith('gemini-') && requestedGemini !== 'gemini-2.5-flash'
-        ? requestedGemini
-        : 'gemini-3.8-flash';
-    try {
-      const geminiContents = conversationMessages.map(m => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: String(m.content || '') }]
-      }));
-
-      const geminiBody = {
-        systemInstruction: {
-          parts: [{ text: enforcedSystemPrompt }]
-        },
-        contents: geminiContents,
-        generationConfig: {
-          temperature: Number(temperature ?? 0.2),
-          maxOutputTokens: 1000
-        }
-      };
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetGeminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(geminiBody),
-        signal: controller.signal
-      }).finally(() => clearTimeout(timer));
-
-      const data = await response.json().catch(() => ({}));
-      if (response.ok) {
-        const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim() || '';
-        if (text) {
-          return res.status(200).json({
-            content: text,
-            provider: 'google-gemini',
-            model: targetGeminiModel,
-            mcpToolsRegistered: Array.isArray(mcpTools) ? mcpTools.length : 4,
-            liveDb: 'pocketbase'
-          });
-        }
-      } else {
-        console.warn(`[SUBVISION] Gemini API (${response.status}):`, data?.error?.message);
+    const geminiModels = ['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+    const geminiContents = conversationMessages.map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: String(m.content || '') }]
+    }));
+    const geminiBody = {
+      systemInstruction: {
+        parts: [{ text: enforcedSystemPrompt }]
+      },
+      contents: geminiContents,
+      generationConfig: {
+        temperature: Number(temperature ?? 0.2),
+        maxOutputTokens: 900
       }
-    } catch (geminiErr) {
-      console.warn('[SUBVISION] Timeout/fallo Gemini API:', geminiErr.message);
+    };
+
+    for (const targetGeminiModel of geminiModels) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetGeminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(geminiBody),
+          signal: controller.signal
+        }).finally(() => clearTimeout(timer));
+
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+          const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim() || '';
+          if (text) {
+            return res.status(200).json({
+              content: text,
+              provider: 'google-gemini',
+              model: targetGeminiModel,
+              mcpToolsRegistered: Array.isArray(mcpTools) ? mcpTools.length : 4,
+              liveDb: 'pocketbase'
+            });
+          }
+        } else {
+          console.warn(`[SUBVISION] Gemini (${targetGeminiModel} / ${response.status}):`, data?.error?.message);
+        }
+      } catch (geminiErr) {
+        console.warn(`[SUBVISION] Timeout/fallo Gemini (${targetGeminiModel}):`, geminiErr.message);
+      }
     }
   }
 
