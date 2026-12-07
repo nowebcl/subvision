@@ -243,7 +243,7 @@ Puedes consultarme sobre:
         const botMsg: ChatMessage = {
           id: `msg-${Date.now()}-b-ask-email`,
           sender: 'bot',
-          text: `¡Por supuesto, colega! Compilaré el PDF oficial en tiempo real con los datos vivos del centro. ¿A qué dirección de correo electrónico quieres que lo envíe?`,
+          text: `Por supuesto. Prepararé el PDF oficial con los datos del centro. ¿A qué correo electrónico deseas enviarlo?`,
           timestamp: new Date()
         };
         setMessages(prev => [...prev, botMsg]);
@@ -272,7 +272,7 @@ Puedes consultarme sobre:
       const errorMsg: ChatMessage = {
         id: `msg-${Date.now()}-err`,
         sender: 'bot',
-        text: `Disculpa, colega, ocurrió un detalle al consultar el motor IA (Gemini 2.5 Flash / MCP): ${err.message || 'No se pudo conectar con /api/chat'}.`,
+        text: `No fue posible obtener respuesta en este momento. Intenta nuevamente en unos segundos.`,
         timestamp: new Date()
       };
       setMessages(prev => [...prev, errorMsg]);
@@ -298,7 +298,7 @@ Puedes consultarme sobre:
         severity: 'ALTA',
         classification: 'Síntesis Técnica SubVision Copilot',
         description: cleanText,
-        pilotName: 'SubVision AI (Gemini 2.5 Flash)',
+        pilotName: 'Asistente Servirov',
         timestamp: new Date().toLocaleString('es-CL'),
         recipientPhone: recipient
       },
@@ -327,7 +327,7 @@ Puedes consultarme sobre:
         <button
           onClick={() => setIsOpen(!isOpen)}
           className="w-13 h-13 bg-gradient-to-tr from-cyan-600 to-cyan-500 hover:from-cyan-500 hover:to-cyan-400 text-white rounded-full flex items-center justify-center shadow-[0_4px_20px_rgba(6,182,212,0.35)] hover:shadow-[0_6px_25px_rgba(6,182,212,0.55)] transition-all duration-300 scale-105 hover:scale-110 relative shrink-0"
-          title="Copiloto AI (Gemini 2.5 Flash + MCP)"
+          title="Asistente Servirov"
         >
           {isOpen ? (
             <X className="w-5.5 h-5.5 text-white transition-transform duration-300 rotate-90" />
