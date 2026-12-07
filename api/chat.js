@@ -111,16 +111,67 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Contenido de contexto demasiado extenso.' });
   }
 
-  const livePbContext = await buildLivePocketBaseContext(centerId);
+  const livePbContext = await Promise.race([
+    buildLivePocketBaseContext(centerId),
+    new Promise(resolve => setTimeout(() => resolve(''), 3500))
+  ]);
   const systemMessage = messages.find(m => m.role === 'system')?.content || '';
-  const enforcedSystemPrompt = `${DOMAIN_GUARDRAIL_PREFIX}${livePbContext}\n${systemMessage}`;
+  const enforcedSystemPrompt = livePbContext
+    ? `${DOMAIN_GUARDRAIL_PREFIX}${livePbContext}`
+    : `${DOMAIN_GUARDRAIL_PREFIX}\n${systemMessage}`;
   const conversationMessages = messages.filter(m => m.role !== 'system');
 
   const geminiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
   const groqKey = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY;
   const deepseekKey = process.env.DEEPSEEK_API_KEY;
 
-  // 1. PRIORIDAD 1: GOOGLE GEMINI API (gemini-3.8-flash - capa gratuita)
+  // 1. PRIORIDAD 1: GROQ API (ultra-rápido < 1.5s, capa gratuita, sin 503 de alta demanda)
+  if (groqKey) {
+    const groqModels = ['openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
+    for (const groqModel of groqModels) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${groqKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [
+              { role: 'system', content: enforcedSystemPrompt },
+              ...conversationMessages
+            ],
+            temperature: Number(temperature ?? 0.2),
+            max_tokens: 1000
+          }),
+          signal: controller.signal
+        }).finally(() => clearTimeout(timer));
+
+        const groqData = await groqResponse.json().catch(() => ({}));
+        if (groqResponse.ok) {
+          const content = groqData?.choices?.[0]?.message?.content?.trim() || '';
+          if (content) {
+            return res.status(200).json({
+              content,
+              provider: 'groq-free',
+              model: groqModel,
+              mcpToolsRegistered: Array.isArray(mcpTools) ? mcpTools.length : 4,
+              liveDb: 'pocketbase'
+            });
+          }
+        } else {
+          console.warn(`[SUBVISION] Groq (${groqModel} / ${groqResponse.status}):`, groqData?.error?.message);
+        }
+      } catch (groqErr) {
+        console.warn(`[SUBVISION] Error/timeout en Groq (${groqModel}):`, groqErr.message);
+      }
+    }
+  }
+
+  // 2. PRIORIDAD 2 / RESPALDO: GOOGLE GEMINI API (con timeout estricto de 6s para no colgar la UI)
   if (geminiKey) {
     const requestedGemini = String(model || '');
     const targetGeminiModel =
@@ -140,16 +191,19 @@ export default async function handler(req, res) {
         contents: geminiContents,
         generationConfig: {
           temperature: Number(temperature ?? 0.2),
-          maxOutputTokens: 1200
+          maxOutputTokens: 1000
         }
       };
 
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetGeminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(geminiBody)
-      });
+        body: JSON.stringify(geminiBody),
+        signal: controller.signal
+      }).finally(() => clearTimeout(timer));
 
       const data = await response.json().catch(() => ({}));
       if (response.ok) {
@@ -167,46 +221,7 @@ export default async function handler(req, res) {
         console.warn(`[SUBVISION] Gemini API (${response.status}):`, data?.error?.message);
       }
     } catch (geminiErr) {
-      console.warn('[SUBVISION] Fallo llamada Gemini API, evaluando motor de respaldo:', geminiErr);
-    }
-  }
-
-  // 2. PRIORIDAD 2 / RESPALDO GRATUITO: GROQ API (openai/gpt-oss-120b)
-  if (groqKey) {
-    try {
-      const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${groqKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
-          messages: [
-            { role: 'system', content: enforcedSystemPrompt },
-            ...conversationMessages
-          ],
-          temperature: Number(temperature ?? 0.2)
-        })
-      });
-
-      const groqData = await groqResponse.json().catch(() => ({}));
-      if (groqResponse.ok) {
-        const content = groqData?.choices?.[0]?.message?.content?.trim() || '';
-        if (content) {
-          return res.status(200).json({
-            content,
-            provider: 'groq-free',
-            model: 'openai/gpt-oss-120b',
-            mcpToolsRegistered: Array.isArray(mcpTools) ? mcpTools.length : 4,
-            liveDb: 'pocketbase'
-          });
-        }
-      } else {
-        console.warn(`[SUBVISION] Groq API (${groqResponse.status}):`, groqData?.error?.message);
-      }
-    } catch (groqErr) {
-      console.warn('[SUBVISION] Error en respaldo Groq:', groqErr);
+      console.warn('[SUBVISION] Timeout/fallo Gemini API:', geminiErr.message);
     }
   }
 

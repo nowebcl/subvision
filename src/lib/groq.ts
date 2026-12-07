@@ -54,6 +54,8 @@ export async function queryGroq(
     }
   })();
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 18000);
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -67,7 +69,8 @@ export async function queryGroq(
           : Number(settings.temperature ?? 0.2),
       mcpTools: SUBVISION_MCP_TOOLS,
     }),
-  });
+    signal: controller.signal,
+  }).finally(() => clearTimeout(timeoutId));
 
   if (!response.ok) {
     let errorMessage = response.statusText;
