@@ -154,7 +154,18 @@ export async function generateOfficialRovReportPdf(
  * Determina si un registro/hallazgo es realmente crítico, evitando falsos positivos
  * cuando el piloto escribe frases negativas como "sin roturas", "sin fisuras" o clasificación "Sin Hallazgos".
  */
+function getPdfFindingMode(f: ROVFinding): 'mortalidad' | 'rotura' | 'inspeccion' {
+  const c = (f.clasificacion || '').toLowerCase();
+  if (/mortalidad/i.test(c)) return 'mortalidad';
+  if (/rotura|fisura|desgarro|cruce|sobretensi|biofouling|cr[ií]tico|emergencia/i.test(c)) return 'rotura';
+  return 'inspeccion';
+}
+
 function isFindingTrulyCritical(f: ROVFinding): boolean {
+  // Mortalidad nunca es una alerta crítica de rotura de red
+  if (getPdfFindingMode(f) === 'mortalidad') {
+    return false;
+  }
   // Si ya tiene fotografía DESPUÉS (reparación acreditada), ya no es una alerta crítica abierta
   if (f.fotoDespuesUrl) {
     return false;
@@ -467,8 +478,23 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
     // Cada profundidad / fotografía de esta misma jaula dentro de su grupo
     for (let idx = 0; idx < group.items.length; idx++) {
       const f = group.items[idx];
-      const hasBothPhotos = Boolean(f.fotoUrl && f.fotoDespuesUrl);
-      const thisRowH = hasBothPhotos ? 46 : 34;
+      const fMode = getPdfFindingMode(f);
+      const isMortalidad = fMode === 'mortalidad';
+      const isInspeccion = fMode === 'inspeccion';
+
+      // En Inspección, juntar todas las fotos (1 a 4) sin etiquetas "ANTES/DESPUÉS/REPARADO"
+      const inspPhotos = isInspeccion
+        ? [f.fotoUrl, ...(Array.isArray(f.fotosAdicionales) ? f.fotosAdicionales : []), f.fotoDespuesUrl].filter(Boolean) as string[]
+        : [];
+      const hasMultiInspPhotos = isInspeccion && inspPhotos.length > 1;
+      const hasBeforeAfterPair = !isInspeccion && Boolean(f.fotoUrl && f.fotoDespuesUrl);
+
+      const inspRowsCount = hasMultiInspPhotos ? Math.ceil(Math.min(inspPhotos.length, 4) / 2) : 1;
+      const thisRowH = hasMultiInspPhotos
+        ? (17 + inspRowsCount * 28.5)
+        : hasBeforeAfterPair
+          ? 46
+          : 34;
 
       if (cursorY + thisRowH > pageHeight - 20) {
         doc.addPage();
@@ -482,24 +508,24 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
       }
 
       const itemCritical = isFindingTrulyCritical(f);
-      const itemRepaired = Boolean(f.fotoDespuesUrl);
+      const itemCompletedAfter = !isInspeccion && Boolean(f.fotoDespuesUrl);
       doc.setDrawColor(
-        itemCritical ? 248 : itemRepaired ? 16 : 226,
-        itemCritical ? 113 : itemRepaired ? 185 : 232,
-        itemCritical ? 113 : itemRepaired ? 129 : 240
+        itemCritical ? 248 : itemCompletedAfter ? 16 : 226,
+        itemCritical ? 113 : itemCompletedAfter ? 185 : 232,
+        itemCritical ? 113 : itemCompletedAfter ? 129 : 240
       );
       doc.setFillColor(255, 255, 255);
       doc.roundedRect(margin, cursorY, cardW, thisRowH - 2, 1.5, 1.5, 'FD');
 
       const textX = margin + 3.5;
 
-      if (hasBothPhotos) {
-        // MODO COMPARATIVO ANTES / DESPUÉS (2 fotografías lado a lado)
+      if (hasMultiInspPhotos) {
+        // MODO INSPECCIÓN MULTI-FOTO (2 a 4 fotografías en grilla, SIN "ANTES/DESPUÉS/REPARADO")
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.8);
         doc.setTextColor(15, 23, 42);
         doc.text(
-          `${f.seccion || 'Red Pecera'}  •  Profundidad: ${f.profundidad || 'No especificada'}  •  REPARADO (ANTES / DESPUÉS)`,
+          `${f.seccion || 'Red Pecera'}  •  Profundidad: ${f.profundidad || 'No especificada'}  •  INSPECCIÓN CONFORME (${Math.min(inspPhotos.length, 4)} FOTOS)`,
           textX,
           cursorY + 5.5
         );
@@ -507,7 +533,52 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.1);
         doc.setTextColor(51, 65, 85);
-        const obsFull = `${f.observacion || 'Sin novedades.'}${f.observacionDespues ? `  |  Reparación: ${f.observacionDespues}` : ''}`;
+        const wrappedTop = doc.splitTextToSize(`Observación: ${f.observacion || 'Sin novedades.'}`, cardW - 7);
+        doc.text(wrappedTop.slice(0, 2), textX, cursorY + 10.5);
+
+        const cellW = (cardW - 11) / 2;
+        const cellH = 25;
+        const gridStartY = cursorY + 15.5;
+
+        const cappedPhotos = inspPhotos.slice(0, 4);
+        for (let pIdx = 0; pIdx < cappedPhotos.length; pIdx++) {
+          const col = pIdx % 2;
+          const row = Math.floor(pIdx / 2);
+          const px = margin + 3.5 + col * (cellW + 4);
+          const py = gridStartY + row * (cellH + 3.5);
+          const loaded = await loadImageAsBase64(cappedPhotos[pIdx]);
+          if (loaded) {
+            try {
+              doc.addImage(loaded.dataUrl, loaded.format, px, py, cellW, cellH);
+            } catch {}
+          }
+          doc.setFillColor(8, 17, 36);
+          doc.rect(px, py, cellW, 4, 'F');
+          doc.setTextColor(255, 255, 255);
+          doc.setFont('courier', 'bold');
+          doc.setFontSize(5.3);
+          doc.text(`FOTO ${pIdx + 1} · ${reportDate} · ${group.cageTitle} ${f.profundidad || ''}`.trim(), px + 2, py + 2.9);
+        }
+      } else if (hasBeforeAfterPair) {
+        // MODO ANTES / DESPUÉS (Mortalidad -> EXTRAÍDA | Rotura -> REPARADO)
+        const modeTitle = isMortalidad ? 'MORTALIDAD EXTRAÍDA (ANTES / DESPUÉS)' : 'REPARADO (ANTES / DESPUÉS)';
+        const notePrefix = isMortalidad ? 'Extracción' : 'Reparación';
+        const beforeTag = isMortalidad ? 'ANTES (MORTALIDAD)' : 'ANTES';
+        const afterTag = isMortalidad ? 'DESPUÉS (EXTRAÍDA)' : 'DESPUÉS (REPARADO)';
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${f.seccion || 'Red Pecera'}  •  Profundidad: ${f.profundidad || 'No especificada'}  •  ${modeTitle}`,
+          textX,
+          cursorY + 5.5
+        );
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.1);
+        doc.setTextColor(51, 65, 85);
+        const obsFull = `${f.observacion || 'Sin novedades.'}${f.observacionDespues ? `  |  ${notePrefix}: ${f.observacionDespues}` : ''}`;
         const wrappedTop = doc.splitTextToSize(obsFull, cardW - 7);
         doc.text(wrappedTop.slice(0, 2), textX, cursorY + 10.5);
 
@@ -525,12 +596,12 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
             doc.addImage(imgBefore.dataUrl, imgBefore.format, leftX, pairY, pairW, pairH);
           } catch {}
         }
-        doc.setFillColor(127, 29, 29);
+        doc.setFillColor(isMortalidad ? 15 : 127, isMortalidad ? 23 : 29, isMortalidad ? 42 : 29);
         doc.rect(leftX, pairY, pairW, 4.2, 'F');
         doc.setTextColor(255, 255, 255);
         doc.setFont('courier', 'bold');
         doc.setFontSize(5.5);
-        doc.text(`ANTES · ${reportDate} · ${group.cageTitle} ${f.profundidad || ''}`.trim(), leftX + 2, pairY + 3);
+        doc.text(`${beforeTag} · ${reportDate} · ${group.cageTitle} ${f.profundidad || ''}`.trim(), leftX + 2, pairY + 3);
 
         // Foto DESPUÉS (derecha)
         const rightX = leftX + pairW + 4;
@@ -544,7 +615,7 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
         doc.setTextColor(255, 255, 255);
         doc.setFont('courier', 'bold');
         doc.setFontSize(5.5);
-        doc.text(`DESPUÉS (REPARADO) · ${f.fechaReparacion || reportDate} · ${group.cageTitle}`.trim(), rightX + 2, pairY + 3);
+        doc.text(`${afterTag} · ${f.fechaReparacion || reportDate} · ${group.cageTitle}`.trim(), rightX + 2, pairY + 3);
       } else {
         // MODO ESTÁNDAR (1 fotografía o sin foto)
         doc.setFont('helvetica', 'bold');
@@ -559,22 +630,21 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.3);
         doc.setTextColor(
-          itemCritical ? 185 : itemRepaired ? 5 : 71,
-          itemCritical ? 28 : itemRepaired ? 150 : 85,
-          itemCritical ? 28 : itemRepaired ? 105 : 105
+          itemCritical ? 185 : itemCompletedAfter ? 5 : 71,
+          itemCritical ? 28 : itemCompletedAfter ? 150 : 85,
+          itemCritical ? 28 : itemCompletedAfter ? 105 : 105
         );
-        doc.text(
-          `Estado: ${itemRepaired ? 'Reparado / Solucionado' : (f.clasificacion || 'Sin Hallazgos')}`,
-          textX,
-          cursorY + 11.5
-        );
+        const statusLabel = itemCompletedAfter
+          ? (isMortalidad ? 'Mortalidad Extraída' : 'Reparado / Solucionado')
+          : (f.clasificacion || 'Sin Hallazgos');
+        doc.text(`Estado: ${statusLabel}`, textX, cursorY + 11.5);
 
         doc.setTextColor(51, 65, 85);
         const wrappedObs = doc.splitTextToSize(`Observación: ${f.observacion || 'Sin novedades.'}`, cardW - 60);
         doc.text(wrappedObs.slice(0, 3), textX, cursorY + 17);
 
-        // Fotografía real a la derecha (ANTES o DESPUÉS si solo hay una)
-        const singleUrl = f.fotoUrl || f.fotoDespuesUrl || '';
+        // Fotografía real a la derecha
+        const singleUrl = isInspeccion ? (inspPhotos[0] || '') : (f.fotoUrl || f.fotoDespuesUrl || '');
         const imgWidth = 48;
         const imgHeight = 27;
         const imgX = pageWidth - margin - imgWidth - 2.5;
@@ -584,12 +654,13 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
         if (loadedImg) {
           try {
             doc.addImage(loadedImg.dataUrl, loadedImg.format, imgX, imgY, imgWidth, imgHeight);
-            doc.setFillColor(itemRepaired && !f.fotoUrl ? 6 : 8, itemRepaired && !f.fotoUrl ? 95 : 17, itemRepaired && !f.fotoUrl ? 70 : 36);
+            const isAfterOnly = !isInspeccion && itemCompletedAfter && !f.fotoUrl;
+            doc.setFillColor(isAfterOnly ? 6 : 8, isAfterOnly ? 95 : 17, isAfterOnly ? 70 : 36);
             doc.rect(imgX, imgY, imgWidth, 4, 'F');
             doc.setTextColor(255, 255, 255);
             doc.setFont('courier', 'bold');
             doc.setFontSize(5.2);
-            const tagPrefix = itemRepaired && !f.fotoUrl ? 'DESPUÉS' : reportDate;
+            const tagPrefix = isAfterOnly ? (isMortalidad ? 'DESPUÉS' : 'REPARADO') : reportDate;
             doc.text(`${tagPrefix} ${group.cageTitle} ${f.profundidad || ''}`.trim(), imgX + 1.5, imgY + 2.9);
           } catch {
             doc.setFillColor(241, 245, 249);

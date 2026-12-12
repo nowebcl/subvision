@@ -100,7 +100,7 @@ export const DashboardView: React.FC = () => {
 
   const handleUploadFindingPhotoInModal = async (
     idx: number,
-    slot: 'fotoUrl' | 'fotoDespuesUrl',
+    slot: 'fotoUrl' | 'fotoDespuesUrl' | 'extra',
     file: File
   ) => {
     const key = `${idx}-${slot}`;
@@ -140,7 +140,7 @@ export const DashboardView: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dataUrl: compressedUrl,
-          filename: `${slot === 'fotoDespuesUrl' ? 'despues_' : 'antes_'}${file.name}`
+          filename: `${slot === 'fotoDespuesUrl' ? 'despues_' : slot === 'extra' ? 'insp_' : 'antes_'}${file.name}`
         })
       });
       if (resp.ok) {
@@ -151,6 +151,10 @@ export const DashboardView: React.FC = () => {
       setFormFindings(prev =>
         prev.map((item, i) => {
           if (i !== idx) return item;
+          if (slot === 'extra') {
+            const currentExtras = Array.isArray(item.fotosAdicionales) ? item.fotosAdicionales : [];
+            return { ...item, fotosAdicionales: [...currentExtras, finalUrl].slice(0, 3) };
+          }
           if (slot === 'fotoDespuesUrl') {
             return {
               ...item,
@@ -2343,11 +2347,18 @@ export const DashboardView: React.FC = () => {
                       Este informe aún no tiene hallazgos registrados desde el Visor 3D.
                     </div>
                   ) : (
-                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                       {formFindings.map((f, idx) => {
                         const checked = f.incluidoEnInforme !== false;
+                        const clasifStr = String(f.clasificacion || 'Sin Hallazgos');
+                        const isMortalidad = /mortalidad/i.test(clasifStr);
+                        const isRoturaAnomaly = /rotura|fisura|desgarro|sobretensi|biofouling/i.test(clasifStr);
+                        const isInspeccion = !isMortalidad && !isRoturaAnomaly;
                         const isUploadingBefore = uploadingFindingIdx === `${idx}-fotoUrl`;
                         const isUploadingAfter = uploadingFindingIdx === `${idx}-fotoDespuesUrl`;
+                        const isUploadingExtra = uploadingFindingIdx === `${idx}-extra`;
+                        const inspExtras: string[] = Array.isArray(f.fotosAdicionales) ? f.fotosAdicionales : [];
+
                         return (
                           <div
                             key={f.id || idx}
@@ -2370,7 +2381,7 @@ export const DashboardView: React.FC = () => {
                                 }}
                                 className="mt-0.5 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
                               />
-                              <div className="flex-1 min-w-0">
+                              <div className="flex-1 min-w-0 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="font-bold text-[11px] truncate">
                                     Jaula {String(f.jaula || '').replace(/jaula/i, '').trim()} · {f.seccion || 'Sección'}
@@ -2387,106 +2398,216 @@ export const DashboardView: React.FC = () => {
                                         }
                                       }}
                                       className="text-[9px] font-bold text-red-500 hover:text-red-700 px-1.5 py-0.5 rounded hover:bg-red-50 transition-colors"
-                                      title="Eliminar este hallazgo"
+                                      title="Eliminar este registro"
                                     >
                                       Eliminar
                                     </button>
                                   </div>
                                 </div>
-                                <div className="text-[10px] text-slate-500 truncate">
-                                  {f.clasificacion ? `${f.clasificacion}: ` : ''}{f.observacion || 'Sin descripción'}
+
+                                {/* Selector de tipo de registro (Inspección / Mortalidad / Rotura) */}
+                                <div className="flex items-center gap-2">
+                                  <select
+                                    value={clasifStr}
+                                    onChange={(e) => {
+                                      const nextClasif = e.target.value;
+                                      setFormFindings(prev =>
+                                        prev.map((item, i) => (i === idx ? { ...item, clasificacion: nextClasif } : item))
+                                      );
+                                    }}
+                                    className="text-[10px] font-semibold bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-slate-700 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                                  >
+                                    <option value="Sin Hallazgos">Inspección — Sin Hallazgos</option>
+                                    <option value="Extracción de Mortalidad">Extracción de Mortalidad (Antes/Después)</option>
+                                    <option value="Rotura de Red">Rotura de Red (Reparación)</option>
+                                    <option value="Sobretensión Fondeo">Sobretensión Fondeo</option>
+                                    <option value="Biofouling pesado">Biofouling pesado</option>
+                                  </select>
+                                  <span className="text-[10px] text-slate-500 truncate flex-1">
+                                    {f.observacion || 'Sin descripción'}
+                                  </span>
                                 </div>
                               </div>
                             </div>
 
-                            {/* Fotografías ANTES y DESPUÉS (reemplazar / agregar / eliminar) */}
-                            <div className="grid grid-cols-2 gap-2 pl-5">
-                              {/* Foto ANTES */}
-                              <div className="bg-white border border-slate-200/80 rounded-lg p-1.5 space-y-1">
-                                <div className="flex items-center justify-between text-[9px] font-bold text-slate-500 uppercase">
-                                  <span>{f.fotoDespuesUrl ? 'Foto ANTES' : 'Foto ROV'}</span>
-                                  {f.fotoUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setFormFindings(prev =>
-                                          prev.map((item, i) => (i === idx ? { ...item, fotoUrl: '' } : item))
-                                        )
-                                      }
-                                      className="text-red-500 hover:text-red-700 font-bold"
-                                      title="Quitar fotografía"
-                                    >
-                                      Quitar
-                                    </button>
+                            {/* Fotografías según el tipo de registro */}
+                            {isInspeccion ? (
+                              <div className="pl-5 space-y-1.5">
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div className="bg-white border border-slate-200/80 rounded-lg p-1.5 space-y-1">
+                                    <div className="flex items-center justify-between text-[9px] font-bold text-slate-500 uppercase">
+                                      <span>Foto 1</span>
+                                      {f.fotoUrl && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setFormFindings(prev =>
+                                              prev.map((item, i) => (i === idx ? { ...item, fotoUrl: '' } : item))
+                                            )
+                                          }
+                                          className="text-red-500 hover:text-red-700 font-bold"
+                                        >
+                                          Quitar
+                                        </button>
+                                      )}
+                                    </div>
+                                    {f.fotoUrl ? (
+                                      <img src={f.fotoUrl} alt="Foto 1" className="w-full h-14 object-cover rounded border border-slate-100" />
+                                    ) : (
+                                      <div className="w-full h-14 rounded bg-slate-50 border border-dashed border-slate-200 flex items-center justify-center text-[9px] text-slate-400">
+                                        Sin foto
+                                      </div>
+                                    )}
+                                    <label className="block text-center text-[9px] font-bold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 rounded py-1 cursor-pointer transition-colors">
+                                      {isUploadingBefore ? 'Subiendo...' : (f.fotoUrl ? 'Cambiar foto' : '+ Subir foto')}
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        disabled={isUploadingBefore}
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          if (file) handleUploadFindingPhotoInModal(idx, 'fotoUrl', file);
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
+
+                                  {inspExtras.map((extraUrl, eIdx) => (
+                                    <div key={eIdx} className="bg-white border border-slate-200/80 rounded-lg p-1.5 space-y-1">
+                                      <div className="flex items-center justify-between text-[9px] font-bold text-slate-500 uppercase">
+                                        <span>Foto {eIdx + 2}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setFormFindings(prev =>
+                                              prev.map((item, i) =>
+                                                i === idx
+                                                  ? {
+                                                      ...item,
+                                                      fotosAdicionales: (item.fotosAdicionales || []).filter((_: any, j: number) => j !== eIdx)
+                                                    }
+                                                  : item
+                                              )
+                                            )
+                                          }
+                                          className="text-red-500 hover:text-red-700 font-bold"
+                                        >
+                                          Quitar
+                                        </button>
+                                      </div>
+                                      <img src={extraUrl} alt={`Foto ${eIdx + 2}`} className="w-full h-14 object-cover rounded border border-slate-100" />
+                                    </div>
+                                  ))}
+
+                                  {inspExtras.length < 3 && (
+                                    <label className="bg-white border border-dashed border-cyan-300 hover:bg-cyan-50/40 rounded-lg p-2 flex flex-col items-center justify-center text-center text-[9px] font-bold text-cyan-700 cursor-pointer transition-colors min-h-[82px]">
+                                      <span>{isUploadingExtra ? 'Subiendo...' : `+ Agregar Foto (${inspExtras.length + 2}/4)`}</span>
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        disabled={isUploadingExtra}
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          if (file) handleUploadFindingPhotoInModal(idx, 'extra', file);
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
                                   )}
                                 </div>
-                                {f.fotoUrl ? (
-                                  <img src={f.fotoUrl} alt="Foto antes" className="w-full h-14 object-cover rounded border border-slate-100" />
-                                ) : (
-                                  <div className="w-full h-14 rounded bg-slate-50 border border-dashed border-slate-200 flex items-center justify-center text-[9px] text-slate-400">
-                                    Sin foto
-                                  </div>
-                                )}
-                                <label className="block text-center text-[9px] font-bold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 rounded py-1 cursor-pointer transition-colors">
-                                  {isUploadingBefore ? 'Subiendo...' : (f.fotoUrl ? 'Cambiar foto' : '+ Subir foto')}
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    className="hidden"
-                                    disabled={isUploadingBefore}
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0];
-                                      if (file) handleUploadFindingPhotoInModal(idx, 'fotoUrl', file);
-                                      e.target.value = '';
-                                    }}
-                                  />
-                                </label>
                               </div>
-
-                              {/* Foto DESPUÉS (Reparación) */}
-                              <div className="bg-white border border-emerald-200/80 rounded-lg p-1.5 space-y-1">
-                                <div className="flex items-center justify-between text-[9px] font-bold text-emerald-700 uppercase">
-                                  <span>DESPUÉS (Rep.)</span>
-                                  {f.fotoDespuesUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setFormFindings(prev =>
-                                          prev.map((item, i) =>
-                                            i === idx ? { ...item, fotoDespuesUrl: '', fechaReparacion: '' } : item
+                            ) : (
+                              <div className="grid grid-cols-2 gap-2 pl-5">
+                                {/* Foto ANTES */}
+                                <div className="bg-white border border-slate-200/80 rounded-lg p-1.5 space-y-1">
+                                  <div className="flex items-center justify-between text-[9px] font-bold text-slate-500 uppercase">
+                                    <span>{isMortalidad ? 'ANTES (Mortalidad)' : 'Foto ANTES'}</span>
+                                    {f.fotoUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setFormFindings(prev =>
+                                            prev.map((item, i) => (i === idx ? { ...item, fotoUrl: '' } : item))
                                           )
-                                        )
-                                      }
-                                      className="text-red-500 hover:text-red-700 font-bold"
-                                      title="Quitar foto DESPUÉS"
-                                    >
-                                      Quitar
-                                    </button>
-                                  )}
-                                </div>
-                                {f.fotoDespuesUrl ? (
-                                  <img src={f.fotoDespuesUrl} alt="Foto después" className="w-full h-14 object-cover rounded border border-emerald-100" />
-                                ) : (
-                                  <div className="w-full h-14 rounded bg-emerald-50/30 border border-dashed border-emerald-200 flex items-center justify-center text-[9px] text-emerald-600/70">
-                                    Opcional
+                                        }
+                                        className="text-red-500 hover:text-red-700 font-bold"
+                                        title="Quitar fotografía"
+                                      >
+                                        Quitar
+                                      </button>
+                                    )}
                                   </div>
-                                )}
-                                <label className="block text-center text-[9px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded py-1 cursor-pointer transition-colors">
-                                  {isUploadingAfter ? 'Subiendo...' : (f.fotoDespuesUrl ? 'Cambiar DESPUÉS' : '+ Foto DESPUÉS')}
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    className="hidden"
-                                    disabled={isUploadingAfter}
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0];
-                                      if (file) handleUploadFindingPhotoInModal(idx, 'fotoDespuesUrl', file);
-                                      e.target.value = '';
-                                    }}
-                                  />
-                                </label>
+                                  {f.fotoUrl ? (
+                                    <img src={f.fotoUrl} alt="Foto antes" className="w-full h-14 object-cover rounded border border-slate-100" />
+                                  ) : (
+                                    <div className="w-full h-14 rounded bg-slate-50 border border-dashed border-slate-200 flex items-center justify-center text-[9px] text-slate-400">
+                                      Sin foto
+                                    </div>
+                                  )}
+                                  <label className="block text-center text-[9px] font-bold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 rounded py-1 cursor-pointer transition-colors">
+                                    {isUploadingBefore ? 'Subiendo...' : (f.fotoUrl ? 'Cambiar foto' : '+ Subir ANTES')}
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      disabled={isUploadingBefore}
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (file) handleUploadFindingPhotoInModal(idx, 'fotoUrl', file);
+                                        e.target.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                </div>
+
+                                {/* Foto DESPUÉS (Extraída / Reparada) */}
+                                <div className="bg-white border border-emerald-200/80 rounded-lg p-1.5 space-y-1">
+                                  <div className="flex items-center justify-between text-[9px] font-bold text-emerald-700 uppercase">
+                                    <span>{isMortalidad ? 'DESPUÉS (Extraída)' : 'DESPUÉS (Reparado)'}</span>
+                                    {f.fotoDespuesUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setFormFindings(prev =>
+                                            prev.map((item, i) =>
+                                              i === idx ? { ...item, fotoDespuesUrl: '', fechaReparacion: '' } : item
+                                            )
+                                          )
+                                        }
+                                        className="text-red-500 hover:text-red-700 font-bold"
+                                        title="Quitar foto DESPUÉS"
+                                      >
+                                        Quitar
+                                      </button>
+                                    )}
+                                  </div>
+                                  {f.fotoDespuesUrl ? (
+                                    <img src={f.fotoDespuesUrl} alt="Foto después" className="w-full h-14 object-cover rounded border border-emerald-100" />
+                                  ) : (
+                                    <div className="w-full h-14 rounded bg-emerald-50/30 border border-dashed border-emerald-200 flex items-center justify-center text-[9px] text-emerald-600/70">
+                                      Opcional
+                                    </div>
+                                  )}
+                                  <label className="block text-center text-[9px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded py-1 cursor-pointer transition-colors">
+                                    {isUploadingAfter ? 'Subiendo...' : (f.fotoDespuesUrl ? 'Cambiar DESPUÉS' : '+ Foto DESPUÉS')}
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      disabled={isUploadingAfter}
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (file) handleUploadFindingPhotoInModal(idx, 'fotoDespuesUrl', file);
+                                        e.target.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                </div>
                               </div>
-                            </div>
+                            )}
                           </div>
                         );
                       })}
