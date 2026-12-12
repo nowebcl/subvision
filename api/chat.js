@@ -22,7 +22,7 @@ REGLA ANTI-ALUCINACIÓN ESTRICTA:
 - Si para un centro hay 0 informes, 0 hallazgos o 0 estructuras registradas, indícalo claramente.
 - Si el usuario pregunta por CUALQUIER tema fuera de SUBVISION (recetas, deportes, política, código ajeno, cultura general, chistes, etc.), rechaza educadamente indicando que solo atiendes consultas técnicas sobre hallazgos, informes, estructuras y uso de SUBVISION.\n\n`;
 
-async function buildLivePocketBaseContext(centerId) {
+async function buildLivePocketBaseContext(centerId, userEmail = '', userRole = '') {
   try {
     const [pbCenters, pbReports, pbUsers] = await Promise.all([
       pbListAll('aquaculture_centers', 'name').catch(() => []),
@@ -30,13 +30,23 @@ async function buildLivePocketBaseContext(centerId) {
       pbListAll('users', 'name').catch(() => [])
     ]);
 
+    const roleLower = String(userRole || '').toLowerCase();
+    const emailLower = String(userEmail || '').toLowerCase();
+    const isAdminUser = !emailLower || roleLower === 'admin' || emailLower === 'admin@subvision.cl' || emailLower === 'admin@servirov.cl';
+    const isClientUser = roleLower === 'cliente' || emailLower === 'cliente@servirov.cl';
+
     const centers = pbCenters.map(mapPbCenterToApp);
     const scopedCenters = centerId
       ? centers.filter(c => c.id === centerId)
       : centers;
     const reports = pbReports
       .map(mapPbReportToApp)
-      .filter(r => !centerId || !r.centroId || r.centroId === centerId);
+      .filter(r => {
+        if (centerId && r.centroId && r.centroId !== centerId) return false;
+        if (isAdminUser || isClientUser) return true;
+        // Piloto ROV: solo informes propios
+        return String(r.userEmail || '').toLowerCase() === emailLower;
+      });
     const users = pbUsers
       .map(mapPbUserToApp)
       .filter(u => !centerId || !u.centerId || u.centerId === centerId);
@@ -95,7 +105,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Método no permitido. Usa POST.' });
   }
 
-  const { messages, model = 'gemini-2.5-flash', temperature = 0.2, mcpTools, centerId = '' } = req.body || {};
+  const { messages, model = 'gemini-2.5-flash', temperature = 0.2, mcpTools, centerId = '', userEmail = '', userRole = '' } = req.body || {};
 
   if (!messages || !Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'El campo messages es requerido y debe ser un array.' });
@@ -111,7 +121,7 @@ export default async function handler(req, res) {
   }
 
   const livePbContext = await Promise.race([
-    buildLivePocketBaseContext(centerId),
+    buildLivePocketBaseContext(centerId, userEmail, userRole),
     new Promise(resolve => setTimeout(() => resolve(''), 3500))
   ]);
   const systemMessage = messages.find(m => m.role === 'system')?.content || '';

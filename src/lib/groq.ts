@@ -54,6 +54,17 @@ export async function queryGroq(
     }
   })();
 
+  const activeUserCtx = (() => {
+    try {
+      const raw = localStorage.getItem('subvision_current_user');
+      if (!raw) return { email: '', role: '' };
+      const u = JSON.parse(raw);
+      return { email: u.email || '', role: u.role || '' };
+    } catch {
+      return { email: '', role: '' };
+    }
+  })();
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 18000);
   const response = await fetch('/api/chat', {
@@ -63,6 +74,8 @@ export async function queryGroq(
       messages,
       model: targetModel,
       centerId: activeCenterId,
+      userEmail: activeUserCtx.email,
+      userRole: activeUserCtx.role,
       temperature:
         targetModel === 'deepseek-reasoner'
           ? undefined

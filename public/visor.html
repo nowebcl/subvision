@@ -1147,16 +1147,47 @@
       return reports;
     }
 
+    function getActiveUserObj() {
+      try {
+        const raw = localStorage.getItem('subvision_current_user');
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function isReportVisibleToActiveUser(r, urlCenterId) {
+      if (!r) return false;
+      const u = getActiveUserObj();
+      const roleLower = String((u && u.role) || '').toLowerCase();
+      const emailLower = String((u && u.email) || '').toLowerCase();
+      const isAdminUser = roleLower === 'admin' || emailLower === 'admin@subvision.cl' || emailLower === 'admin@servirov.cl';
+      const isClientUser = roleLower === 'cliente' || emailLower === 'cliente@servirov.cl';
+
+      const targetCenter = (!isAdminUser && u && u.centerId) ? u.centerId : urlCenterId;
+      if (targetCenter && r.centroId && r.centroId !== targetCenter) return false;
+      if (isAdminUser || isClientUser) return true;
+      if (!emailLower) return true;
+
+      // Piloto ROV: solo sus propios informes (aislamiento entre pilotos del mismo centro)
+      return String(r.userEmail || '').toLowerCase() === emailLower;
+    }
+
     function render3DMarkers(reports) {
       if (!reports || !Array.isArray(reports)) return;
 
       const urlParams = new URLSearchParams(window.location.search);
-      const urlCenterId = urlParams.get('center') || (activeCenterConfig && activeCenterConfig.centerId) || '';
+      const activeU = getActiveUserObj();
+      const activeRole = String((activeU && activeU.role) || '').toLowerCase();
+      const isAdminU = activeRole === 'admin' || String((activeU && activeU.email) || '').toLowerCase() === 'admin@subvision.cl';
+      const urlCenterId = (!isAdminU && activeU && activeU.centerId)
+        ? activeU.centerId
+        : (urlParams.get('center') || (activeCenterConfig && activeCenterConfig.centerId) || '');
       activeCenterConfig = activeCenterConfig || getCenterInstallationConfig(urlCenterId);
       currentCenterId = activeCenterConfig.centerId || urlCenterId;
       updateCenterHudDisplay(activeCenterConfig);
 
-      const centerReports = reports.filter(r => !urlCenterId || !r.centroId || r.centroId === urlCenterId);
+      const centerReports = reports.filter(r => isReportVisibleToActiveUser(r, urlCenterId));
       allReports = centerReports;
 
       const dateScopedReports = selectedCalendarDate
@@ -1333,6 +1364,7 @@
               puerto: r.puerto || 'Abierto',
               redes: r.redes || '',
               centroId: r.centro_id || '',
+              userEmail: r.user_email || '',
               findings: Array.isArray(r.findings) ? r.findings : []
             }));
 
@@ -4541,9 +4573,18 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       }
 
       const urlParams = new URLSearchParams(window.location.search);
-      const urlCenterId = urlParams.get('center') || (activeCenterConfig && activeCenterConfig.centerId) || '';
+      const activeUserObj = getActiveUserObj();
+      const activeRoleLow = String((activeUserObj && activeUserObj.role) || '').toLowerCase();
+      const isAdminSaving = activeRoleLow === 'admin' || email.toLowerCase() === 'admin@subvision.cl';
+      const urlCenterId = (!isAdminSaving && activeUserObj && activeUserObj.centerId)
+        ? activeUserObj.centerId
+        : (urlParams.get('center') || (activeCenterConfig && activeCenterConfig.centerId) || '');
       
-      let report = userReports.find(r => r.fecha === dateVal && (!urlCenterId || r.centroId === urlCenterId));
+      let report = userReports.find(r =>
+        r.fecha === dateVal &&
+        (!urlCenterId || r.centroId === urlCenterId) &&
+        (isAdminSaving || String(r.userEmail || '').toLowerCase() === email.toLowerCase())
+      );
       
       const newFinding = {
         id: 'f-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),

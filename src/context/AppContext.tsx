@@ -1542,6 +1542,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     logActivity("Restablecer Contraseña", `Usuario: ${email}`);
   };
 
+  // Aislamiento estricto de informes según rol:
+  // - Admin: ve todos los centros y todos los pilotos
+  // - Cliente (Centro): ve todos los informes de su centro asignado (solo lectura)
+  // - Piloto ROV: ve únicamente sus propios informes (separación individual entre pilotos del mismo centro)
+  const visibleRovReports = React.useMemo(() => {
+    if (!currentUser) return [];
+    const roleLower = String(currentUser.role || '').toLowerCase();
+    const emailLower = String(currentUser.email || '').toLowerCase();
+    const isAdminUser = roleLower === 'admin' || emailLower === 'admin@subvision.cl' || emailLower === 'admin@servirov.cl';
+    if (isAdminUser) return rovReports;
+
+    const isClientUser = roleLower === 'cliente' || emailLower === 'cliente@servirov.cl';
+    if (isClientUser) {
+      return currentUser.centerId
+        ? rovReports.filter(r => r.centroId === currentUser.centerId)
+        : rovReports;
+    }
+
+    // Piloto ROV: solo sus propios reportes dentro de su centro
+    return rovReports.filter(r => {
+      const sameCenter = !currentUser.centerId || r.centroId === currentUser.centerId;
+      const reportOwnerEmail = String(r.userEmail || '').toLowerCase();
+      return sameCenter && reportOwnerEmail === emailLower;
+    });
+  }, [rovReports, currentUser]);
+
   return (
     <AppContext.Provider value={{
       currentUser,
@@ -1553,7 +1579,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       waNotifications,
       isMobileMenuOpen,
       setIsMobileMenuOpen,
-      rovReports,
+      rovReports: visibleRovReports,
       addRovReport,
       updateRovReport,
       resolveRovReportFinding,
