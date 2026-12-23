@@ -2352,8 +2352,12 @@ export const DashboardView: React.FC = () => {
                         const checked = f.incluidoEnInforme !== false;
                         const clasifStr = String(f.clasificacion || 'Sin Hallazgos');
                         const isMortalidad = /mortalidad/i.test(clasifStr);
-                        const isRoturaAnomaly = /rotura|fisura|desgarro|sobretensi|biofouling/i.test(clasifStr);
+                        const isRoturaAnomaly = /rotura|fisura|desgarro|cruce|sobretensi|biofouling/i.test(clasifStr);
                         const isInspeccion = !isMortalidad && !isRoturaAnomaly;
+                        const rawTarget = String(f.jaula || '').replace(/^jaula\s*/i, '').trim();
+                        const targetDisplayLabel = /^(l[ií]nea\s+de\s+fondeo|sistema\s+de\s+fondeo|fondeo)/i.test(rawTarget)
+                          ? rawTarget
+                          : `Jaula ${rawTarget}`;
                         const isUploadingBefore = uploadingFindingIdx === `${idx}-fotoUrl`;
                         const isUploadingAfter = uploadingFindingIdx === `${idx}-fotoDespuesUrl`;
                         const isUploadingExtra = uploadingFindingIdx === `${idx}-extra`;
@@ -2384,7 +2388,7 @@ export const DashboardView: React.FC = () => {
                               <div className="flex-1 min-w-0 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="font-bold text-[11px] truncate">
-                                    Jaula {String(f.jaula || '').replace(/jaula/i, '').trim()} · {f.seccion || 'Sección'}
+                                    {targetDisplayLabel} · {f.seccion || 'Sección'}
                                   </span>
                                   <div className="flex items-center gap-1.5 shrink-0">
                                     <span className="text-[9px] font-mono text-slate-500">
@@ -2393,7 +2397,7 @@ export const DashboardView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        if (window.confirm(`¿Eliminar este registro de Jaula ${f.jaula} y sus fotografías?`)) {
+                                        if (window.confirm(`¿Eliminar este registro de ${targetDisplayLabel} y sus fotografías?`)) {
                                           setFormFindings(prev => prev.filter((_, i) => i !== idx));
                                         }
                                       }}
@@ -2420,6 +2424,7 @@ export const DashboardView: React.FC = () => {
                                     <option value="Sin Hallazgos">Inspección — Sin Hallazgos</option>
                                     <option value="Extracción de Mortalidad">Extracción de Mortalidad (Antes/Después)</option>
                                     <option value="Rotura de Red">Rotura de Red (Reparación)</option>
+                                    <option value="Cruce de Líneas / Fondeo">Cruce de Líneas / Fondeo (Antes/Después)</option>
                                     <option value="Sobretensión Fondeo">Sobretensión Fondeo</option>
                                     <option value="Biofouling pesado">Biofouling pesado</option>
                                   </select>

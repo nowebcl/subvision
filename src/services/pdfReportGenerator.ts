@@ -218,7 +218,7 @@ function groupFindingsByCage(findings: ROVFinding[]): Array<{ cageKey: string; c
   let fisurasCriticasCount = 0;
 
   findings.forEach(f => {
-    const sec = `${f.seccion} ${f.clasificacion} ${f.observacion}`.toLowerCase();
+    const sec = `${f.jaula || ''} ${f.red || ''} ${f.seccion} ${f.clasificacion} ${f.observacion}`.toLowerCase();
     if (sec.includes('lobera')) loberaCount++;
     else if (sec.includes('fondeo') || sec.includes('anclaje') || sec.includes('muerto') || sec.includes('cruce')) fondeoCount++;
     else peceraCount++;
@@ -801,7 +801,9 @@ export async function downloadFindingsDateRangePdf(
       rows.push([
         r.fecha,
         r.centroId?.replace('centro-', '').toUpperCase() || 'PILPILEHUE',
-        `Jaula ${f.jaula}`,
+        /^(l[ií]nea\s+de\s+fondeo|sistema\s+de\s+fondeo|fondeo)/i.test(String(f.jaula || '').trim())
+          ? String(f.jaula).trim()
+          : `Jaula ${f.jaula}`,
         f.seccion,
         f.clasificacion,
         f.profundidad,

@@ -288,7 +288,7 @@
         <p id="findings-total-count" style="font-size:14px;font-weight:700;color:#fff;margin:0 0 8px 0;">— hallazgos</p>
 
         <!-- Registrar Hallazgo Button -->
-        <button id="drawer-btn-add-finding" onclick="openAddFindingModal()" style="width:100%;margin-bottom:12px;padding:7px 10px;background:rgba(6,182,212,0.08);color:#22d3ee;font-weight:700;font-size:10px;border-radius:8px;border:1px dashed rgba(6,182,212,0.35);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.15s;font-family:sans-serif;" onmouseenter="this.style.background='rgba(6,182,212,0.18)'" onmouseleave="this.style.background='rgba(6,182,212,0.08)'">
+        <button id="drawer-btn-add-finding" onclick="openAddFindingModalForCurrentSelection()" style="width:100%;margin-bottom:12px;padding:7px 10px;background:rgba(6,182,212,0.08);color:#22d3ee;font-weight:700;font-size:10px;border-radius:8px;border:1px dashed rgba(6,182,212,0.35);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.15s;font-family:sans-serif;" onmouseenter="this.style.background='rgba(6,182,212,0.18)'" onmouseleave="this.style.background='rgba(6,182,212,0.08)'">
           <span>➕ Registrar Hallazgo en Módulo</span>
         </button>
 
@@ -655,6 +655,19 @@
     let inspectedElementsSet = new Set();
     let activeSelectedCageId = null;
     let activeSelectedLineId = null;
+    let activeSelectedLineData = null;
+
+    function isMooringTargetLabel(val) {
+      return /^(l[ií]nea\s+de\s+fondeo|sistema\s+de\s+fondeo|fondeo)/i.test(String(val || '').trim());
+    }
+
+    function formatTargetDisplayName(val) {
+      const clean = String(val || '').trim();
+      if (!clean) return 'General';
+      if (isMooringTargetLabel(clean)) return clean;
+      if (/^jaula\s+/i.test(clean)) return clean;
+      return `Jaula ${clean}`;
+    }
     let cageVisualsMap = {}; // cageId -> { boxMesh, boxLines, relingaLines, subLines, netMat, wireMat, relingaMat, subMat }
     let mooringLinesVisualMap = {}; // lineId -> { cables: [], mats: [], userData }
     let currentCenterId = 'centro-pilpilehue';
@@ -1069,7 +1082,29 @@
 
       let cageId = (finding && finding.jaula) ? finding.jaula : (typeof detectCageId === 'function' ? detectCageId(report) : '101');
       if (!cageId) cageId = '101';
-      cageId = cageId.replace('Jaula ', '').trim();
+      cageId = String(cageId).replace(/^Jaula\s+/i, '').trim();
+
+      // Si el hallazgo corresponde a una Línea de Fondeo, anclar el marcador 3D sobre esa línea/boya
+      if (isMooringTargetLabel(cageId)) {
+        const lowerCode = cageId.toLowerCase();
+        if (typeof mooringLinesVisualMap !== 'undefined' && mooringLinesVisualMap) {
+          const matchKey = Object.keys(mooringLinesVisualMap).find(k => {
+            const u = mooringLinesVisualMap[k] && mooringLinesVisualMap[k].userData;
+            return u && (String(u.code || '').toLowerCase() === lowerCode || String(u.name || '').toLowerCase() === lowerCode);
+          });
+          if (matchKey) {
+            const u = mooringLinesVisualMap[matchKey].userData;
+            const spread = ((globalIdx % 5) - 2) * 1.6;
+            return new THREE.Vector3((u.cx || 0) + spread, 7.2, (u.cz || 0) + spread * 0.4);
+          }
+          const firstKey = Object.keys(mooringLinesVisualMap)[globalIdx % Math.max(1, Object.keys(mooringLinesVisualMap).length)];
+          if (firstKey && mooringLinesVisualMap[firstKey] && mooringLinesVisualMap[firstKey].userData) {
+            const u = mooringLinesVisualMap[firstKey].userData;
+            return new THREE.Vector3(u.cx || 0, 7.2, u.cz || 0);
+          }
+        }
+        return new THREE.Vector3(0, 7.2, -55);
+      }
 
       const cfg = activeCenterConfig || getCenterInstallationConfig(urlCenterId);
       const cagesPerModule = cfg.cagesPerModule || (cfg.rows * cfg.cols);
@@ -1325,7 +1360,11 @@
           let markerColor = 'green';
           if (finding) {
             if (finding.clasificacion === 'Rotura de Red') markerColor = 'red';
-            else if (finding.clasificacion === 'Sobretensión Fondeo' || finding.clasificacion === 'Biofouling pesado') markerColor = 'yellow';
+            else if (
+              finding.clasificacion === 'Sobretensión Fondeo' ||
+              finding.clasificacion === 'Cruce de Líneas / Fondeo' ||
+              finding.clasificacion === 'Biofouling pesado'
+            ) markerColor = 'yellow';
           } else {
             if (report.puerto === 'Cerrado' || textDesc.includes('rotura') || textDesc.includes('falla') || textDesc.includes('desgarro') || textDesc.includes('crítica')) {
               markerColor = 'red';
@@ -2439,7 +2478,7 @@
             
             tooltipBadge.innerText = `HALLAZGO #${marker.markerNumber}`;
             tooltipBadge.className = 'text-[9px] font-mono font-black uppercase tracking-wider text-cyan-400 mb-0.5';
-            tooltipTitle.innerText = `Jaula ${findingCage} • ${findingClasif}`;
+            tooltipTitle.innerText = `${formatTargetDisplayName(findingCage)} • ${findingClasif}`;
             tooltipSubtitle.innerText = `${findingRed} • Clic para ver red, jaula y fotografía`;
             
             tooltip.style.left = `${Math.min(window.innerWidth - 300, event.clientX + 14)}px`;
@@ -2772,7 +2811,19 @@
           }
           if (r.findings && Array.isArray(r.findings)) {
             r.findings.forEach(f => {
-              if (f.jaula) inspectedElementsSet.add(String(f.jaula).replace('Jaula ', '').trim());
+              if (f.jaula) {
+                const cleaned = String(f.jaula).replace(/^Jaula\s+/i, '').trim();
+                inspectedElementsSet.add(cleaned);
+                if (isMooringTargetLabel(cleaned) && typeof mooringLinesVisualMap !== 'undefined') {
+                  const low = cleaned.toLowerCase();
+                  Object.keys(mooringLinesVisualMap).forEach(k => {
+                    const u = mooringLinesVisualMap[k] && mooringLinesVisualMap[k].userData;
+                    if (u && String(u.code || '').toLowerCase() === low) {
+                      inspectedElementsSet.add(k);
+                    }
+                  });
+                }
+              }
             });
           }
         });
@@ -2913,19 +2964,56 @@
     }
 
     function openDrawerForMooringLine(udata, hitPoint) {
+      activeSelectedCageId = null;
+      activeSelectedLineId = udata.lineId || null;
+      activeSelectedLineData = {
+        ...udata,
+        hitPoint: hitPoint ? { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z } : { x: udata.cx || 0, y: 6.5, z: udata.cz || 0 }
+      };
+
+      const lineCodeLower = String(udata.code || udata.name || '').trim().toLowerCase();
+      // Buscar hallazgos/fotos reales registrados para esta línea de fondeo en la fecha actual
+      const matchingEntries = [];
+      (allReports || []).forEach(rep => {
+        if (selectedCalendarDate && rep.fecha !== selectedCalendarDate) return;
+        (rep.findings || []).forEach(f => {
+          if (String(f.jaula || '').trim().toLowerCase() === lineCodeLower) {
+            matchingEntries.push({ report: rep, finding: f });
+          }
+        });
+      });
+
+      const drawerAddBtn = document.getElementById('drawer-btn-add-finding');
+      if (drawerAddBtn) {
+        drawerAddBtn.innerHTML = `<span>➕ Registrar Foto / Hallazgo en ${udata.code}</span>`;
+      }
+
+      if (matchingEntries.length > 0) {
+        const latest = matchingEntries[matchingEntries.length - 1];
+        openDrawerForReport(latest.report.id, latest.finding.id);
+        activeSelectedLineId = udata.lineId || null;
+        activeSelectedLineData = {
+          ...udata,
+          hitPoint: hitPoint ? { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z } : { x: udata.cx || 0, y: 6.5, z: udata.cz || 0 }
+        };
+        updateVisualInspectionColors();
+        updateDrawerJornadaStatus();
+        return;
+      }
+
       document.getElementById('drawer-title').innerText = `${udata.name}`;
       const subtitleEl = document.getElementById('drawer-subtitle');
       if (subtitleEl) subtitleEl.innerText = `Sistema de Fondeo y Anclajes`;
 
       document.getElementById('field-jaula').innerText = `${udata.code}`;
-      document.getElementById('field-red').innerText = udata.red || 'Sistema de Fondeo';
-      document.getElementById('field-seccion').innerText = 'Línea de Fondeo';
+      document.getElementById('field-red').innerText = udata.red || 'Sistema de Fondeo y Anclaje';
+      document.getElementById('field-seccion').innerText = 'Línea de Fondeo / Cabo';
       document.getElementById('field-profundidad').innerText = 'Sin registro';
 
       document.getElementById('field-ref1').innerText = 'Boya';
       document.getElementById('field-ref2').innerText = 'Muerto de Anclaje';
 
-      const isInspected = inspectedElementsSet.has(udata.lineId);
+      const isInspected = inspectedElementsSet.has(udata.lineId) || inspectedElementsSet.has(udata.code);
 
       const clasifEl = document.getElementById('field-clasificacion');
       if (clasifEl) {
@@ -2936,7 +3024,7 @@
       const obsEl = document.getElementById('field-observacion');
       if (obsEl) obsEl.innerText = isInspected
         ? `Línea ${udata.code} marcada como inspeccionada en la jornada.`
-        : `No existen hallazgos ni mediciones registradas para ${udata.code}.`;
+        : `No existen fotografías ni hallazgos registrados para ${udata.code} en esta fecha. Usa el botón inferior para subir fotos (con o sin hallazgos).`;
 
       const estadoTextEl = document.getElementById('field-estado-text');
       if (estadoTextEl) estadoTextEl.innerText = isInspected ? 'Inspeccionada' : 'Pendiente';
@@ -2965,9 +3053,11 @@
 
       const contentEl = document.getElementById('drawer-content');
       if (contentEl) {
+        const canEdit = !isReadOnlyClientUser();
         contentEl.innerHTML = `
-          <div class="p-3.5 rounded-xl border border-slate-700/50 bg-[#0c1a36]/40 text-slate-400 text-[11px]">
-            Sin hallazgos registrados para <strong>${udata.code}</strong> en esta fecha.
+          <div class="p-3.5 rounded-xl border border-slate-700/50 bg-[#0c1a36]/40 text-slate-300 text-[11px] space-y-2.5">
+            <div>Sin fotografías ni hallazgos registrados para <strong>${udata.code}</strong> en esta fecha.</div>
+            ${canEdit ? `<button type="button" onclick="openAddFindingModalForCurrentSelection()" class="w-full py-2 px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-[11px] border-none cursor-pointer transition-all">📸 Registrar Foto / Hallazgo en ${udata.code}</button>` : ''}
           </div>
         `;
       }
@@ -2991,6 +3081,12 @@
 
       activeReportId = null;
       activeSelectedCageId = cageId;
+      activeSelectedLineId = null;
+      activeSelectedLineData = null;
+      const drawerAddBtnCage = document.getElementById('drawer-btn-add-finding');
+      if (drawerAddBtnCage) {
+        drawerAddBtnCage.innerHTML = `<span>➕ Registrar Hallazgo en Jaula ${cageId}</span>`;
+      }
 
       document.getElementById('drawer-title').innerText = `Estructura: Jaula ${cageId}`;
       const subtitleEl = document.getElementById('drawer-subtitle');
@@ -3093,12 +3189,28 @@
 
       const cageId = targetFinding ? String(targetFinding.jaula).replace('Jaula ', '').trim() : (detectCageId(report) || '103').replace('Jaula ', '').trim();
 
-      // Highlight the corresponding cage in 3D if found
-      activeSelectedCageId = cageId;
-      activeSelectedLineId = null;
+      const isMooringReport = isMooringTargetLabel(cageId);
+      // Highlight the corresponding cage or mooring line in 3D if found
+      if (isMooringReport) {
+        activeSelectedCageId = null;
+        const lowCode = String(cageId).trim().toLowerCase();
+        const foundLineKey = (typeof mooringLinesVisualMap !== 'undefined')
+          ? Object.keys(mooringLinesVisualMap).find(k => {
+              const u = mooringLinesVisualMap[k] && mooringLinesVisualMap[k].userData;
+              return u && String(u.code || '').toLowerCase() === lowCode;
+            })
+          : null;
+        activeSelectedLineId = foundLineKey || null;
+        activeSelectedLineData = foundLineKey ? mooringLinesVisualMap[foundLineKey].userData : { code: cageId, name: cageId };
+        if (cageVisualHighlightBox) cageVisualHighlightBox.visible = false;
+      } else {
+        activeSelectedCageId = cageId;
+        activeSelectedLineId = null;
+        activeSelectedLineData = null;
+      }
       updateVisualInspectionColors();
       updateDrawerJornadaStatus();
-      if (cageVisualHighlightBox && interactiveStructureMeshes) {
+      if (!isMooringReport && cageVisualHighlightBox && interactiveStructureMeshes) {
         const cageMesh = interactiveStructureMeshes.find(m => m.userData && m.userData.type === 'cage' && String(m.userData.cageId) === String(cageId));
         if (cageMesh) {
           cageVisualHighlightBox.position.set(cageMesh.userData.cx, -2, cageMesh.userData.cz);
@@ -3108,12 +3220,18 @@
         }
       }
 
-      document.getElementById('drawer-title').innerText = `Reporte: Jaula ${cageId}`;
+      const displayTarget = formatTargetDisplayName(cageId);
+      document.getElementById('drawer-title').innerText = `Reporte: ${displayTarget}`;
       const subtitleEl = document.getElementById('drawer-subtitle');
       if (subtitleEl) subtitleEl.innerText = `${report.nombre || 'Inspección ROV'} • ${report.fecha || '2026-07-21'}`;
 
       const jaulaEl = document.getElementById('field-jaula');
-      if (jaulaEl) jaulaEl.innerText = `Jaula ${cageId}`;
+      if (jaulaEl) jaulaEl.innerText = displayTarget;
+
+      const drawerAddBtnRep = document.getElementById('drawer-btn-add-finding');
+      if (drawerAddBtnRep) {
+        drawerAddBtnRep.innerHTML = `<span>➕ Registrar Foto / Hallazgo en ${displayTarget}</span>`;
+      }
       
       let depth = targetFinding ? targetFinding.profundidad : '20 metros';
       if (!targetFinding) {
@@ -3126,15 +3244,21 @@
 
       let ref1 = '-';
       let ref2 = '-';
-      const parsedCageNum = parseInt(cageId);
-      if (!isNaN(parsedCageNum)) {
-        ref1 = (parsedCageNum - 1).toString();
-        ref2 = (parsedCageNum + 1).toString();
+      if (isMooringReport) {
+        ref1 = 'Boya';
+        ref2 = 'Muerto de Anclaje';
+      } else {
+        const parsedCageNum = parseInt(cageId);
+        if (!isNaN(parsedCageNum)) {
+          ref1 = `Jaula ${parsedCageNum - 1}`;
+          const nextNum = (parsedCageNum + 1).toString();
+          ref2 = (nextNum !== '115' && nextNum !== '215' && nextNum !== '315' && nextNum !== '415') ? `Jaula ${nextNum}` : '-';
+        }
       }
       const ref1El = document.getElementById('field-ref1');
-      if (ref1El) ref1El.innerText = `Jaula ${ref1}`;
+      if (ref1El) ref1El.innerText = ref1;
       const ref2El = document.getElementById('field-ref2');
-      if (ref2El) ref2El.innerText = (ref2 !== '115' && ref2 !== '315' && ref2 !== '415') ? `Jaula ${ref2}` : '-';
+      if (ref2El) ref2El.innerText = ref2;
 
       let seccion = targetFinding ? targetFinding.seccion : 'Fondo';
       if (!targetFinding) {
@@ -3173,7 +3297,11 @@
         estadoText = 'Pendiente / Crítico';
         anomalyBoxBorder = 'border-red-500/50 bg-red-950/20';
         clasifColor = 'text-red-300';
-      } else if (clasificacion === 'Sobretensión Fondeo' || clasificacion === 'Biofouling pesado') {
+      } else if (
+        clasificacion === 'Sobretensión Fondeo' ||
+        clasificacion === 'Cruce de Líneas / Fondeo' ||
+        clasificacion === 'Biofouling pesado'
+      ) {
         statusBadgeStyle = 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40';
         estadoText = 'Advertencia / Monitoreo';
         anomalyBoxBorder = 'border-yellow-500/50 bg-yellow-950/20';
@@ -3206,7 +3334,7 @@
 
       const osdCoordsEl = document.getElementById('field-osd-coords');
       if (osdCoordsEl) {
-        osdCoordsEl.innerText = `JAULA ${cageId} • ${depth.toUpperCase()}`;
+        osdCoordsEl.innerText = `${displayTarget.toUpperCase()} • ${depth.toUpperCase()}`;
       }
 
       const pilotoEl = document.getElementById('field-piloto');
@@ -3341,7 +3469,7 @@
                 <span style="width:24px;height:24px;min-width:24px;border-radius:50%;border:2px solid #ffffff;color:#ffffff;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center;${numBadgeBg}">
                   ${markerNum}
                 </span>
-                <span class="font-bold text-white text-[11px] uppercase">Jaula ${String(f.jaula || '').replace(/^jaula\s*/i, '')}</span>
+                <span class="font-bold text-white text-[11px] uppercase">${formatTargetDisplayName(f.jaula)}</span>
               </div>
               <span class="px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider border ${badgeColorStyle}">
                 ${badgeText}
@@ -3953,29 +4081,106 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       const moduleLabels = (cfg.moduleLabels && cfg.moduleLabels.length) ? cfg.moduleLabels : moduleBases.map(b => `Módulo ${b}`);
       const cagesPerModule = cfg.cagesPerModule || (cfg.rows * cfg.cols) || 14;
 
+      const selectedClean = selectedCageId ? String(selectedCageId).replace(/^Jaula\s+/i, '').trim() : '';
+      let matchedSelection = false;
+
       select.innerHTML = '';
       moduleBases.forEach((base, idx) => {
-        const container = moduleBases.length > 1 ? document.createElement('optgroup') : select;
-        if (moduleBases.length > 1) {
-          container.label = moduleLabels[idx] || `Módulo ${base}`;
-          container.style.background = '#0b1329';
-          select.appendChild(container);
-        }
+        const container = document.createElement('optgroup');
+        container.label = moduleLabels[idx] || `Módulo ${base}`;
+        container.style.background = '#0b1329';
+        select.appendChild(container);
         for (let i = 1; i <= cagesPerModule; i++) {
           const cageNum = (base + i).toString();
           const opt = document.createElement('option');
           opt.value = cageNum;
-          opt.innerText = `Módulo / Jaula ${cageNum}`;
+          opt.innerText = `Jaula ${cageNum}`;
           opt.style.background = '#0b1329';
-          if (selectedCageId && String(selectedCageId) === cageNum) {
+          if (selectedClean && selectedClean === cageNum) {
             opt.selected = true;
+            matchedSelection = true;
           }
           container.appendChild(opt);
         }
       });
-      if (!selectedCageId && select.options.length > 0) {
+
+      // Grupo Sistema de Fondeo (Líneas de Fondeo generadas en el 3D + General)
+      const mooringGroupEl = document.createElement('optgroup');
+      mooringGroupEl.label = 'Sistema de Fondeo (Líneas)';
+      mooringGroupEl.style.background = '#0b1329';
+      const mooringCodes = [];
+      if (typeof mooringLinesVisualMap !== 'undefined' && mooringLinesVisualMap) {
+        Object.keys(mooringLinesVisualMap).forEach(k => {
+          const code = mooringLinesVisualMap[k] && mooringLinesVisualMap[k].userData && mooringLinesVisualMap[k].userData.code;
+          if (code && !mooringCodes.includes(code)) mooringCodes.push(code);
+        });
+      }
+      mooringCodes.push('Sistema de Fondeo (General)');
+      mooringCodes.forEach(code => {
+        const opt = document.createElement('option');
+        opt.value = code;
+        opt.innerText = code;
+        opt.style.background = '#0b1329';
+        if (selectedClean && selectedClean.toLowerCase() === code.toLowerCase()) {
+          opt.selected = true;
+          matchedSelection = true;
+        }
+        mooringGroupEl.appendChild(opt);
+      });
+      if (selectedClean && !matchedSelection) {
+        const customOpt = document.createElement('option');
+        customOpt.value = selectedClean;
+        customOpt.innerText = formatTargetDisplayName(selectedClean);
+        customOpt.style.background = '#0b1329';
+        customOpt.selected = true;
+        mooringGroupEl.appendChild(customOpt);
+        matchedSelection = true;
+      }
+      select.appendChild(mooringGroupEl);
+
+      if (!matchedSelection && select.options.length > 0) {
         select.selectedIndex = 0;
       }
+    }
+
+    function onFormJaulaChange(val) {
+      const seccionSelect = document.getElementById('form-finding-seccion');
+      const saveBtnEl = document.getElementById('btn-save-finding');
+      if (isMooringTargetLabel(val)) {
+        if (seccionSelect && !/fondeo|boya|grillete|muerto/i.test(seccionSelect.value || '')) {
+          seccionSelect.value = 'Línea de Fondeo / Cabo';
+        }
+        if (saveBtnEl && !editingTargetFindingId) saveBtnEl.innerText = 'Guardar en Fondeo';
+      } else {
+        if (seccionSelect && /fondeo|boya|grillete|muerto/i.test(seccionSelect.value || '')) {
+          seccionSelect.value = 'Lateral Sur';
+        }
+        if (saveBtnEl && !editingTargetFindingId) saveBtnEl.innerText = 'Guardar en Malla';
+      }
+    }
+
+    function openAddFindingModalForCurrentSelection() {
+      if (activeSelectedLineData && activeSelectedLineData.code) {
+        const hp = activeSelectedLineData.hitPoint || { x: activeSelectedLineData.cx || 0, y: 6.5, z: activeSelectedLineData.cz || 0 };
+        openAddFindingModalAtNode({
+          cageId: activeSelectedLineData.code,
+          seccion: 'Línea de Fondeo / Cabo',
+          profundidad: '25 metros',
+          isMooring: true,
+          pos: new THREE.Vector3(hp.x, hp.y, hp.z)
+        });
+        return;
+      }
+      if (activeSelectedCageId) {
+        openAddFindingModalAtNode({
+          cageId: String(activeSelectedCageId),
+          seccion: 'Lateral Sur',
+          profundidad: '10 metros',
+          pos: null
+        });
+        return;
+      }
+      openAddFindingModal();
     }
 
     let editingTargetReportId = null;
@@ -3987,12 +4192,13 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
     function getFindingPhotoMode(clasif) {
       const c = String(clasif || '').toLowerCase();
       if (/mortalidad/i.test(c)) return 'mortalidad';
-      if (/rotura|fisura|desgarro|sobretensi|biofouling/i.test(c)) return 'rotura';
+      if (/rotura|fisura|desgarro|cruce|sobretensi|biofouling/i.test(c)) return 'rotura';
       return 'inspeccion';
     }
 
     function syncModalPhotoSectionsByClasificacion(val) {
       const mode = getFindingPhotoMode(val);
+      const isCruce = /cruce/i.test(String(val || ''));
       const primaryLabel = document.getElementById('modal-primary-photo-label');
       const primaryBtnText = document.getElementById('modal-primary-photo-btn-text');
       const afterSection = document.getElementById('modal-after-photo-section');
@@ -4014,6 +4220,14 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
         if (afterLabel) afterLabel.innerText = 'Fotografía DESPUÉS (Mortalidad Extraída)';
         if (afterBtnText) afterBtnText.innerText = 'Subir / Reemplazar Foto DESPUÉS (Extraída)';
         if (obsAfterInput) obsAfterInput.placeholder = 'Nota opcional (ej: Mortalidad extraída, zona limpia)';
+      } else if (isCruce) {
+        if (primaryLabel) primaryLabel.innerText = 'Fotografía ANTES (Cruce de Líneas)';
+        if (primaryBtnText) primaryBtnText.innerText = 'Subir / Reemplazar Foto ANTES';
+        if (afterSection) afterSection.classList.remove('hidden');
+        if (extraSection) extraSection.classList.add('hidden');
+        if (afterLabel) afterLabel.innerText = 'Fotografía DESPUÉS (Líneas Despejadas — Opcional)';
+        if (afterBtnText) afterBtnText.innerText = 'Subir / Reemplazar Foto DESPUÉS (Despejado)';
+        if (obsAfterInput) obsAfterInput.placeholder = 'Nota opcional (ej: Cruce liberado, líneas despejadas OK)';
       } else {
         if (primaryLabel) primaryLabel.innerText = 'Fotografía Inicial (ANTES)';
         if (primaryBtnText) primaryBtnText.innerText = 'Subir / Reemplazar Foto ANTES';
@@ -4121,9 +4335,15 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
       populateCageSelect(node ? node.cageId : null);
 
+      const jaulaSelectEl = document.getElementById('form-finding-jaula');
       const seccionSelect = document.getElementById('form-finding-seccion');
-      if (seccionSelect && node) {
+      if (seccionSelect && node && node.seccion) {
         seccionSelect.value = node.seccion;
+      } else if (jaulaSelectEl) {
+        onFormJaulaChange(jaulaSelectEl.value);
+      }
+      if (node && node.isMooring && saveBtnEl) {
+        saveBtnEl.innerText = 'Guardar en Fondeo';
       }
 
       const clasifSelect = document.getElementById('form-finding-clasificacion');
@@ -4163,13 +4383,14 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
       // Node banner
       const nodeInfoBadge = document.getElementById('modal-node-info');
-      if (nodeInfoBadge && node) {
+      if (nodeInfoBadge && node && node.pos) {
+        const badgeTitle = node.isMooring ? 'Línea de Fondeo Seleccionada' : 'Terminación de Malla Seleccionada';
         nodeInfoBadge.innerHTML = `
           <div class="flex items-center gap-2 text-[10px] font-mono font-bold text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-3 py-2 rounded-lg">
-            <span class="text-base leading-none">📍</span>
+            <span class="text-base leading-none">${node.isMooring ? '⚓' : '📍'}</span>
             <div class="leading-tight">
-              <div class="text-cyan-400 uppercase tracking-wider font-sans font-black">Terminación de Malla Seleccionada</div>
-              <div class="text-slate-300">Jaula ${node.cageId} • ${node.seccion} • Cota ${node.profundidad}</div>
+              <div class="text-cyan-400 uppercase tracking-wider font-sans font-black">${badgeTitle}</div>
+              <div class="text-slate-300">${formatTargetDisplayName(node.cageId)} • ${node.seccion} • Cota ${node.profundidad}</div>
             </div>
           </div>
         `;
@@ -4470,7 +4691,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       const target = report.findings.find(f => f.id === findingId);
       if (!target) return;
 
-      if (!window.confirm(`¿Seguro que deseas eliminar este registro de Jaula ${target.jaula} (${target.seccion || ''}) y su fotografía?`)) {
+      if (!window.confirm(`¿Seguro que deseas eliminar este registro de ${formatTargetDisplayName(target.jaula)} (${target.seccion || ''}) y su fotografía?`)) {
         return;
       }
 
@@ -4638,6 +4859,13 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
     async function saveFindingFromVisor() {
       if (isReadOnlyClientUser()) return;
+      const saveBtn = document.getElementById('btn-save-finding');
+      const prevBtnText = saveBtn ? saveBtn.innerText : 'Guardar';
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerText = '⏳ Guardando registro...';
+      }
+      try {
       // Esperar a que terminen las subidas de fotos antes de guardar
       if (window.__pendingVisorPhotoUpload) {
         try { await window.__pendingVisorPhotoUpload; } catch {}
@@ -4653,16 +4881,22 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       const seccionVal = document.getElementById('form-finding-seccion').value;
       const clasificacionVal = document.getElementById('form-finding-clasificacion').value;
       const saveMode = getFindingPhotoMode(clasificacionVal);
-      const profundidadVal = document.getElementById('form-finding-profundidad').value || '15 metros';
+      const isMooringSave = isMooringTargetLabel(jaulaVal) || /fondeo|boya|grillete|muerto/i.test(seccionVal || '');
+      const profundidadVal = document.getElementById('form-finding-profundidad').value || (isMooringSave ? '25 metros' : '15 metros');
       const defaultObs = saveMode === 'mortalidad'
         ? 'Extracción de mortalidad realizada.'
-        : 'Inspección de malla sin hallazgos estructurales.';
+        : (clasificacionVal === 'Cruce de Líneas / Fondeo'
+          ? 'Cruce de líneas detectado en sistema de fondeo.'
+          : (isMooringSave
+            ? 'Inspección de línea de fondeo sin hallazgos estructurales.'
+            : 'Inspección de malla sin hallazgos estructurales.'));
       const observacionVal = document.getElementById('form-finding-observacion').value || defaultObs;
       const obsAfterVal = document.getElementById('form-finding-obs-after') ? document.getElementById('form-finding-obs-after').value.trim() : '';
       const fotoVal = uploadedFindingPhotoDataUrl || '';
       const fotoDespuesVal = saveMode === 'inspeccion' ? '' : (uploadedAfterPhotoDataUrl || '');
       const extraPhotosVal = saveMode === 'inspeccion' ? [...(uploadedExtraPhotos || [])] : [];
       const pilotoVal = (document.getElementById('form-finding-piloto') ? document.getElementById('form-finding-piloto').value : '') || getActiveUserName() || 'Piloto ROV';
+      const resolvedRedName = isMooringSave ? 'Sistema de Fondeo y Anclaje' : 'Red Pecera';
       
       if (!dateVal) {
         alert('Por favor ingrese una fecha válida.');
@@ -4676,6 +4910,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
           const targetF = targetRep.findings.find(f => f.id === editingTargetFindingId);
           if (targetF) {
             targetF.jaula = jaulaVal;
+            targetF.red = resolvedRedName;
             targetF.seccion = seccionVal;
             targetF.clasificacion = clasificacionVal;
             targetF.profundidad = profundidadVal;
@@ -4702,6 +4937,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
             await persistVisorReportToDb(targetRep);
             render3DMarkers(allReports);
+            initJornadaInspections(allReports);
             closeAddFindingModal();
             openDrawerForReport(targetRep.id, targetF.id);
             showSuccessToast('Registro y fotografías actualizados correctamente.');
@@ -4739,7 +4975,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       const newFinding = {
         id: 'f-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
         jaula: jaulaVal,
-        red: 'Red Pecera',
+        red: resolvedRedName,
         seccion: seccionVal,
         clasificacion: clasificacionVal,
         observacion: observacionVal,
@@ -4749,7 +4985,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
         ...(obsAfterVal && saveMode !== 'inspeccion' ? { observacionDespues: obsAfterVal } : {}),
         profundidad: profundidadVal,
         piloto: pilotoVal,
-        nodePos: activeFindingNode ? {
+        nodePos: (activeFindingNode && activeFindingNode.pos) ? {
           x: activeFindingNode.pos.x,
           y: activeFindingNode.pos.y,
           z: activeFindingNode.pos.z
@@ -4760,21 +4996,26 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
         if (!report.findings) report.findings = [];
         report.findings.push(newFinding);
         if (clasificacionVal === 'Rotura de Red') {
-          report.nombre = 'ROTURA CRÍTICA DE MALLA JAULA ' + jaulaVal;
+          report.nombre = 'ROTURA CRÍTICA DE MALLA ' + formatTargetDisplayName(jaulaVal).toUpperCase();
           report.puerto = 'Cerrado';
         }
-        report.redes = `Inspección diaria (${report.findings.length} hallazgos registrados)`;
+        report.redes = `Inspección diaria (${report.findings.length} registros)`;
       } else {
         const isCritical = (clasificacionVal === 'Rotura de Red');
+        const defaultTitle = isCritical
+          ? 'ROTURA CRÍTICA DE MALLA ' + formatTargetDisplayName(jaulaVal).toUpperCase()
+          : (isMooringSave ? 'INSPECCIÓN DE LÍNEAS DE FONDEO' : 'INSPECCIÓN DE INTEGRIDAD MÓDULOS');
         report = {
           id: 'r-' + Date.now(),
           fecha: dateVal,
-          nombre: isCritical ? 'ROTURA CRÍTICA DE MALLA JAULA ' + jaulaVal : 'INSPECCIÓN DE INTEGRIDAD MÓDULOS',
+          nombre: defaultTitle,
           jefeCentro: (activeCenterConfig && activeCenterConfig.jefeCentro) || 'Por asignar',
           piloto: pilotoVal,
           empresa: 'SERVIROV',
           puerto: isCritical ? 'Cerrado' : 'Abierto',
-          redes: `RED PECERA (Inspección general, 1 hallazgo registrado)`,
+          redes: isMooringSave
+            ? `SISTEMA DE FONDEO (Inspección fondeo, 1 registro)`
+            : `RED PECERA (Inspección general, 1 registro)`,
           centroId: urlCenterId,
           userEmail: email,
           findings: [newFinding]
@@ -4848,15 +5089,26 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
       closeAddFindingModal();
 
-      // Instantly re-render 3D markers without full reload
+      // Instantly re-render 3D markers and inspection status without full reload
       render3DMarkers(allReports);
+      initJornadaInspections(allReports);
 
-      // Open drawer showing the new finding
+      // Focus camera smoothly on the saved marker & open drawer immediately so pilot confirms it saved
+      const savedMarker = (threeMarkers || []).find(m => m.findingId === newFinding.id);
+      if (savedMarker && savedMarker.group) {
+        focusCameraOnMarker(savedMarker);
+      }
       setTimeout(() => {
         openDrawerForReport(report.id, newFinding.id);
       }, 120);
 
-      showSuccessToast(`Hallazgo registrado con éxito en Jaula ${jaulaVal} • ${seccionVal} (${profundidadVal})`);
+      showSuccessToast(`Guardado con éxito en ${formatTargetDisplayName(jaulaVal)} • ${seccionVal} (${dateVal})`);
+      } finally {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerText = prevBtnText;
+        }
+      }
     }
 
     window.onload = init;
@@ -4891,13 +5143,13 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
 
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-slate-400 font-bold mb-1 text-[9px] uppercase tracking-wider">Módulo / Jaula</label>
-            <select id="form-finding-jaula" class="w-full bg-slate-950/40 border border-cyan-500/10 focus:border-cyan-500/30 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all">
-              <!-- Populated dynamically based on center -->
+            <label class="block text-slate-400 font-bold mb-1 text-[9px] uppercase tracking-wider">Jaula / Línea de Fondeo</label>
+            <select id="form-finding-jaula" onchange="onFormJaulaChange(this.value)" class="w-full bg-slate-950/40 border border-cyan-500/10 focus:border-cyan-500/30 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all">
+              <!-- Populated dynamically based on center (cages + mooring lines) -->
             </select>
           </div>
           <div>
-            <label class="block text-slate-400 font-bold mb-1 text-[9px] uppercase tracking-wider">Sección Malla</label>
+            <label class="block text-slate-400 font-bold mb-1 text-[9px] uppercase tracking-wider">Sección / Punto</label>
             <select id="form-finding-seccion" class="w-full bg-slate-950/40 border border-cyan-500/10 focus:border-cyan-500/30 rounded-lg px-2.5 py-1.5 outline-none text-slate-200 transition-all">
               <option value="Lateral Sur" style="background:#0b1329;">Lateral Sur</option>
               <option value="Lateral Norte" style="background:#0b1329;">Lateral Norte</option>
@@ -4905,6 +5157,10 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
               <option value="Lateral Oeste" style="background:#0b1329;">Lateral Oeste</option>
               <option value="Fondo" style="background:#0b1329;">Fondo (Paño de Fondo)</option>
               <option value="Flotador" style="background:#0b1329;">Flotador (Superficie)</option>
+              <option value="Línea de Fondeo / Cabo" style="background:#0b1329;">Línea de Fondeo / Cabo</option>
+              <option value="Boya / Flotador Fondeo" style="background:#0b1329;">Boya / Flotador Fondeo</option>
+              <option value="Grillete / Cadena" style="background:#0b1329;">Grillete / Cadena</option>
+              <option value="Muerto de Anclaje" style="background:#0b1329;">Muerto de Anclaje</option>
             </select>
           </div>
         </div>
@@ -4916,6 +5172,7 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
               <option value="Sin Hallazgos" style="background:#0b1329;">Inspección — Sin Hallazgos</option>
               <option value="Extracción de Mortalidad" style="background:#0b1329;">Extracción de Mortalidad (Antes/Después)</option>
               <option value="Rotura de Red" style="background:#0b1329;">Rotura de Red (Crítico / Reparación)</option>
+              <option value="Cruce de Líneas / Fondeo" style="background:#0b1329;">Cruce de Líneas / Fondeo (Antes/Después)</option>
               <option value="Sobretensión Fondeo" style="background:#0b1329;">Sobretensión Fondeo</option>
               <option value="Biofouling pesado" style="background:#0b1329;">Biofouling pesado</option>
             </select>
