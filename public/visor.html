@@ -133,6 +133,8 @@
           <span id="hud-jornada-count" class="font-mono font-bold text-[11px] text-white">0 / 0 Inspeccionados</span>
         </div>
       </div>
+      <!-- Multi-module quick focus bar (only shown on centers with 2+ modules, e.g. Pilpilehue) -->
+      <div id="hud-module-switcher" class="hud-card px-2 py-1.5 rounded-xl text-white hidden items-center gap-1.5 border border-cyan-500/35"></div>
     </div>
 
     <!-- Right Close / Controls Instruction & Legend -->
@@ -479,9 +481,33 @@
       return 100;
     }
 
+    function getModuleBasesFromCenter(centerObj, fallbackBase) {
+      const rawMods = centerObj && (Array.isArray(centerObj.modulesList) ? centerObj.modulesList : (Array.isArray(centerObj.modules_list) ? centerObj.modules_list : []));
+      if (rawMods && rawMods.length > 0) {
+        const bases = [];
+        const labels = [];
+        rawMods.forEach((m, idx) => {
+          const text = String(typeof m === 'string' ? m : (m && m.name) || '');
+          const match = text.match(/(\d{3})/);
+          const base = match ? parseInt(match[1], 10) : ((idx + 1) * 100);
+          if (!bases.includes(base)) {
+            bases.push(base);
+            labels.push(text || `Módulo ${base}`);
+          }
+        });
+        if (bases.length > 0) return { bases, labels };
+      }
+      const b = fallbackBase || 100;
+      return { bases: [b], labels: [`Módulo ${b}`] };
+    }
+
     function getCenterInstallationConfig(centerIdOverride, serverCenters) {
       const urlParams = new URLSearchParams(window.location.search);
-      const requestedCid = centerIdOverride || urlParams.get('center') || '';
+      const activeU = (typeof getActiveUserObj === 'function') ? getActiveUserObj() : null;
+      const activeRoleLow = String((activeU && activeU.role) || '').toLowerCase();
+      const isAdminUser = activeRoleLow === 'admin' || String((activeU && activeU.email) || '').toLowerCase() === 'admin@subvision.cl';
+      const lockedCenterId = (!isAdminUser && activeU && activeU.centerId) ? activeU.centerId : '';
+      const requestedCid = lockedCenterId || centerIdOverride || urlParams.get('center') || '';
 
       let centersList = Array.isArray(serverCenters) ? serverCenters : [];
       if (centersList.length === 0) {
@@ -499,12 +525,26 @@
         : (centersList[0] || null);
 
       const cid = (foundCenter && foundCenter.id) || requestedCid || '';
-      const gridFormat = (foundCenter && foundCenter.gridFormat) || '2x7 Chocolate';
-      const isFreshwater = (foundCenter && typeof foundCenter.isFreshwater === 'boolean') ? foundCenter.isFreshwater : false;
+      const gridFormat = (foundCenter && (foundCenter.gridFormat || foundCenter.grid_format)) || '2x7 Chocolate';
+      const rawFresh = foundCenter ? (typeof foundCenter.isFreshwater === 'boolean' ? foundCenter.isFreshwater : foundCenter.is_freshwater) : false;
+      const isFreshwater = Boolean(rawFresh);
       const name = (foundCenter && foundCenter.name) || 'Sin Centro Asignado';
-      const jefeCentro = (foundCenter && foundCenter.jefeCentro) || '';
+      const jefeCentro = (foundCenter && (foundCenter.jefeCentro || foundCenter.jefe_centro)) || '';
       const cageBase = inferCageBaseFromCenter(foundCenter);
       const parsed = parseGridFormat(gridFormat);
+
+      const modInfo = getModuleBasesFromCenter(foundCenter, cageBase);
+      const moduleBases = modInfo.bases;
+      const moduleLabels = modInfo.labels;
+      const modulesCount = moduleBases.length;
+
+      const cageW = 22;
+      const cageD = 22;
+      const cageSpacing = 2;
+      const blockD = parsed.rows * cageD + (parsed.rows - 1) * cageSpacing;
+      const moduleGapZ = 70;
+      const pitchZ = blockD + moduleGapZ;
+      const moduleZOffsets = moduleBases.map((_, idx) => (idx - (modulesCount - 1) / 2) * pitchZ);
 
       return {
         centerId: cid,
@@ -512,25 +552,50 @@
         jefeCentro,
         gridFormat,
         isFreshwater,
-        cageBase,
+        cageBase: moduleBases[0] || cageBase,
+        moduleBases,
+        moduleLabels,
+        modulesCount,
+        moduleGapZ,
+        moduleZOffsets,
+        cagesPerModule: parsed.totalCages,
         rows: parsed.rows,
         cols: parsed.cols,
-        totalCages: parsed.totalCages,
+        totalCages: parsed.totalCages * modulesCount,
         isTrain: parsed.isTrain,
-        cageW: 22,
-        cageD: 22,
-        cageSpacing: 2
+        cageW,
+        cageD,
+        cageSpacing
       };
     }
 
     let activeCenterConfig = getCenterInstallationConfig();
+
+    function focusCameraOnModule(modIdx) {
+      if (!activeCenterConfig || typeof camera === 'undefined' || typeof controls === 'undefined') return;
+      const offsets = activeCenterConfig.moduleZOffsets || [0];
+      if (modIdx === 'all' || offsets.length <= 1) {
+        const camScale = Math.max(1, activeCenterConfig.cols / 7.5) * (offsets.length > 1 ? 1.38 : 1);
+        targetCameraLookAt = new THREE.Vector3(0, -2, 0);
+        camera.position.set(100 * camScale, 92 * camScale, 145 * camScale);
+      } else {
+        const zOff = offsets[modIdx] || 0;
+        targetCameraLookAt = new THREE.Vector3(0, -2, zOff);
+        camera.position.set(82, 74, zOff + 112);
+      }
+      controls.update();
+    }
 
     function updateCenterHudDisplay(cfg) {
       const config = cfg || activeCenterConfig;
       const nameEl = document.getElementById('center-name');
       if (nameEl) nameEl.innerText = config.name;
       const formatEl = document.getElementById('center-format-label');
-      if (formatEl) formatEl.innerText = `${config.gridFormat} (${config.totalCages} Jaulas)`;
+      if (formatEl) {
+        formatEl.innerText = config.modulesCount > 1
+          ? `${config.modulesCount} Módulos ${config.gridFormat.replace(/\s*Chocolate/i, '')} (${config.totalCages} Jaulas)`
+          : `${config.gridFormat} (${config.totalCages} Jaulas)`;
+      }
       const envEl = document.getElementById('center-env-label');
       if (envEl) {
         envEl.innerText = config.isFreshwater
@@ -547,6 +612,24 @@
         });
         hudCountEl.innerText = `${inspectedCount} / ${total} Inspeccionados`;
       }
+      const modSwitcher = document.getElementById('hud-module-switcher');
+      if (modSwitcher) {
+        if (config.modulesCount > 1) {
+          modSwitcher.classList.remove('hidden');
+          modSwitcher.classList.add('flex');
+          const btns = [
+            `<button onclick="focusCameraOnModule('all')" class="px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 font-bold text-[10px] border border-cyan-400/30 cursor-pointer transition-all whitespace-nowrap">Todos (${config.totalCages})</button>`
+          ];
+          (config.moduleLabels || []).forEach((lbl, idx) => {
+            btns.push(`<button onclick="focusCameraOnModule(${idx})" class="px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 font-bold text-[10px] border border-white/10 cursor-pointer transition-all whitespace-nowrap">${lbl}</button>`);
+          });
+          modSwitcher.innerHTML = btns.join('');
+        } else {
+          modSwitcher.classList.add('hidden');
+          modSwitcher.classList.remove('flex');
+          modSwitcher.innerHTML = '';
+        }
+      }
     }
 
     function rebuildInstallationScene(newConfig, reportsList) {
@@ -556,6 +639,12 @@
       threeMarkers = [];
       createCages();
       createMooringLines();
+      if (camera && controls) {
+        const camScale = Math.max(1, activeCenterConfig.cols / 7.5) * (activeCenterConfig.modulesCount > 1 ? 1.38 : 1);
+        camera.position.set(100 * camScale, 92 * camScale, 145 * camScale);
+        controls.target.set(0, -2, 0);
+        controls.update();
+      }
       updateCenterHudDisplay(activeCenterConfig);
       populateCageSelect();
       render3DMarkers(reportsList || allReports);
@@ -983,15 +1072,22 @@
       cageId = cageId.replace('Jaula ', '').trim();
 
       const cfg = activeCenterConfig || getCenterInstallationConfig(urlCenterId);
-      const totalCages = cfg.totalCages || (cfg.rows * cfg.cols);
+      const cagesPerModule = cfg.cagesPerModule || (cfg.rows * cfg.cols);
+      const moduleBases = cfg.moduleBases || [cfg.cageBase || 100];
+      const moduleZOffsets = cfg.moduleZOffsets || [0];
       const parsedNum = parseInt(cageId, 10);
       let index = 0;
+      let modIndex = 0;
       if (!isNaN(parsedNum)) {
+        const modBase = Math.floor(parsedNum / 100) * 100;
+        const foundModIdx = moduleBases.indexOf(modBase);
+        if (foundModIdx >= 0) modIndex = foundModIdx;
         const modIdx = parsedNum % 100;
-        if (modIdx >= 1 && modIdx <= totalCages) {
+        if (modIdx >= 1 && modIdx <= cagesPerModule) {
           index = modIdx - 1;
         }
       }
+      const zShift = moduleZOffsets[modIndex] || 0;
 
       const rows = cfg.rows;
       const cols = cfg.cols;
@@ -1014,7 +1110,7 @@
       }
 
       const cx = -offsetX + cageW/2 + c*(cageW+cageSpacing);
-      const cz = -offsetZ + cageD/2 + r*(cageD+cageSpacing);
+      const cz = zShift - offsetZ + cageD/2 + r*(cageD+cageSpacing);
 
       const hw = cageW / 2; // 11
       const hd = cageD / 2; // 11
@@ -1311,7 +1407,12 @@
         if (srvResp.ok) {
           const srvData = await srvResp.json();
           const urlParams = new URLSearchParams(window.location.search);
-          const urlCenterId = urlParams.get('center') || '';
+          const activeU = getActiveUserObj();
+          const activeRole = String((activeU && activeU.role) || '').toLowerCase();
+          const isAdminU = activeRole === 'admin' || String((activeU && activeU.email) || '').toLowerCase() === 'admin@subvision.cl';
+          const urlCenterId = (!isAdminU && activeU && activeU.centerId)
+            ? activeU.centerId
+            : (urlParams.get('center') || '');
           if (Array.isArray(srvData.centers)) {
             try {
               localStorage.setItem('subvision_centers', JSON.stringify(srvData.centers));
@@ -1322,6 +1423,7 @@
               nextCfg.centerId !== activeCenterConfig.centerId ||
               nextCfg.rows !== activeCenterConfig.rows ||
               nextCfg.cols !== activeCenterConfig.cols ||
+              nextCfg.modulesCount !== activeCenterConfig.modulesCount ||
               nextCfg.isFreshwater !== activeCenterConfig.isFreshwater ||
               nextCfg.name !== activeCenterConfig.name ||
               nextCfg.gridFormat !== activeCenterConfig.gridFormat
@@ -1421,10 +1523,10 @@
       scene.background = new THREE.Color(0x050b18);
       scene.fog = new THREE.FogExp2(0x050b18, 0.005);
 
-      camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
-      // Camera angle adjusted to match the oblique top-down perspective, scaled cleanly for wider grids (e.g. 2x10, 1x8)
-      const camScale = Math.max(1, activeCenterConfig.cols / 7.5);
-      camera.position.set(100 * camScale, 90 * camScale, 140 * camScale);
+      camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1400);
+      // Camera angle adjusted to match the oblique top-down perspective, scaled cleanly for wider grids and multi-module centers
+      const camScale = Math.max(1, activeCenterConfig.cols / 7.5) * (activeCenterConfig.modulesCount > 1 ? 1.38 : 1);
+      camera.position.set(100 * camScale, 92 * camScale, 145 * camScale);
 
       renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(window.devicePixelRatio);
@@ -1662,7 +1764,9 @@
 
       var cfg = activeCenterConfig || getCenterInstallationConfig();
       currentCenterId = cfg.centerId;
-      var centerCageBase = cfg.cageBase;
+      var moduleBases = (cfg.moduleBases && cfg.moduleBases.length) ? cfg.moduleBases : [cfg.cageBase || 100];
+      var moduleLabels = (cfg.moduleLabels && cfg.moduleLabels.length) ? cfg.moduleLabels : moduleBases.map(function(b) { return 'Módulo ' + b; });
+      var moduleZOffsets = (cfg.moduleZOffsets && cfg.moduleZOffsets.length) ? cfg.moduleZOffsets : [0];
 
       var rows = cfg.rows, cols = cfg.cols, cageW = cfg.cageW, cageD = cfg.cageD, cageSpacing = cfg.cageSpacing;
       var offsetX = (cols * cageW + (cols-1)*cageSpacing) / 2;
@@ -1676,43 +1780,11 @@
       cageVisualHighlightBox.visible = false;
       cageGroup.add(cageVisualHighlightBox);
 
-      // WALKWAYS - dark gray beams
+      // Shared materials across all modules
       var walkwayMat = new THREE.MeshStandardMaterial({ color: 0x1a1a2e, roughness: 0.9 });
       var walkwayThick = 1.8;
       var postMat = new THREE.MeshStandardMaterial({ color: 0x1a1a2e });
       var postGeo = new THREE.CylinderGeometry(0.15, 0.15, 3, 8);
-
-      for (var wr = 0; wr <= rows; wr++) {
-        var wz = -offsetZ + wr * (cageD + cageSpacing);
-        if (wr > 0 && wr < rows) wz -= cageSpacing/2;
-        var wgeo = new THREE.BoxGeometry(offsetX * 2 + walkwayThick, walkwayThick, walkwayThick);
-        var wmesh = new THREE.Mesh(wgeo, walkwayMat);
-        wmesh.position.set(0, 8, wz);
-        cageGroup.add(wmesh);
-      }
-      for (var wc = 0; wc <= cols; wc++) {
-        var wx = -offsetX + wc * (cageW + cageSpacing);
-        if (wc > 0 && wc < cols) wx -= cageSpacing/2;
-        var wgeo2 = new THREE.BoxGeometry(walkwayThick, walkwayThick, offsetZ * 2 + walkwayThick);
-        var wmesh2 = new THREE.Mesh(wgeo2, walkwayMat);
-        wmesh2.position.set(wx, 8, 0);
-        cageGroup.add(wmesh2);
-      }
-
-      // Handrail posts at every intersection
-      for (var pr = 0; pr <= rows; pr++) {
-        for (var pc = 0; pc <= cols; pc++) {
-          var pz = -offsetZ + pr * (cageD + cageSpacing);
-          if (pr > 0 && pr < rows) pz -= cageSpacing/2;
-          var px = -offsetX + pc * (cageW + cageSpacing);
-          if (pc > 0 && pc < cols) px -= cageSpacing/2;
-          var post = new THREE.Mesh(postGeo, postMat);
-          post.position.set(px, 8 + walkwayThick/2 + 1.5, pz);
-          cageGroup.add(post);
-        }
-      }
-
-      // MATERIALS
       var netMat = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, transmission: 0.88, opacity: 0.28, transparent: true, roughness: 0.15, side: THREE.DoubleSide, depthWrite: false });
       var netWireMat = new THREE.LineBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.75 });
       var relingaWireMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 });
@@ -1722,15 +1794,75 @@
       var weightMat = new THREE.MeshStandardMaterial({ color: 0xcc2222, roughness: 0.5 });
       var weightGeo = new THREE.BoxGeometry(1.2, 1.5, 1.2);
 
-      for (var cr = 0; cr < rows; cr++) {
-        for (var cc = 0; cc < cols; cc++) {
-          var cx = -offsetX + cageW/2 + cc*(cageW+cageSpacing);
-          var cz = -offsetZ + cageD/2 + cr*(cageD+cageSpacing);
-          // Numeración real: en formato 2xN (Chocolate), Lado Costa (cr=0) son pares (102,104...) y Lado Canal (cr=1) son impares (101,103...)
-          var cageOffset = (rows === 2)
-            ? (cc * 2 + (cr === 0 ? 2 : 1))
-            : (cr * cols + cc + 1);
-          var idStr = (centerCageBase + cageOffset).toString();
+      for (var mIdx = 0; mIdx < moduleBases.length; mIdx++) {
+        var centerCageBase = moduleBases[mIdx];
+        var zShift = moduleZOffsets[mIdx] || 0;
+
+        // Module header badge floating on left end when center has multiple modules
+        if (moduleBases.length > 1) {
+          var modCanvas = document.createElement('canvas');
+          modCanvas.width = 512; modCanvas.height = 128;
+          var mctx = modCanvas.getContext('2d');
+          mctx.fillStyle = 'rgba(7, 16, 36, 0.92)';
+          mctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+          mctx.lineWidth = 6;
+          mctx.fillRect(6, 6, 500, 116);
+          mctx.strokeRect(6, 6, 500, 116);
+          mctx.fillStyle = '#38bdf8';
+          mctx.font = 'bold 54px sans-serif';
+          mctx.textAlign = 'center';
+          mctx.textBaseline = 'middle';
+          mctx.fillText(String(moduleLabels[mIdx] || ('MÓDULO ' + centerCageBase)).toUpperCase(), 256, 64);
+          var modTex = new THREE.CanvasTexture(modCanvas);
+          var modSign = new THREE.Mesh(
+            new THREE.PlaneGeometry(26, 6.5),
+            new THREE.MeshBasicMaterial({ map: modTex, side: THREE.DoubleSide, transparent: true })
+          );
+          modSign.rotation.x = -Math.PI / 2;
+          modSign.position.set(-offsetX - 18, 8.8, zShift);
+          cageGroup.add(modSign);
+        }
+
+        // WALKWAYS - dark gray beams
+        for (var wr = 0; wr <= rows; wr++) {
+          var wz = zShift - offsetZ + wr * (cageD + cageSpacing);
+          if (wr > 0 && wr < rows) wz -= cageSpacing/2;
+          var wgeo = new THREE.BoxGeometry(offsetX * 2 + walkwayThick, walkwayThick, walkwayThick);
+          var wmesh = new THREE.Mesh(wgeo, walkwayMat);
+          wmesh.position.set(0, 8, wz);
+          cageGroup.add(wmesh);
+        }
+        for (var wc = 0; wc <= cols; wc++) {
+          var wx = -offsetX + wc * (cageW + cageSpacing);
+          if (wc > 0 && wc < cols) wx -= cageSpacing/2;
+          var wgeo2 = new THREE.BoxGeometry(walkwayThick, walkwayThick, offsetZ * 2 + walkwayThick);
+          var wmesh2 = new THREE.Mesh(wgeo2, walkwayMat);
+          wmesh2.position.set(wx, 8, zShift);
+          cageGroup.add(wmesh2);
+        }
+
+        // Handrail posts at every intersection
+        for (var pr = 0; pr <= rows; pr++) {
+          for (var pc = 0; pc <= cols; pc++) {
+            var pz = zShift - offsetZ + pr * (cageD + cageSpacing);
+            if (pr > 0 && pr < rows) pz -= cageSpacing/2;
+            var px = -offsetX + pc * (cageW + cageSpacing);
+            if (pc > 0 && pc < cols) px -= cageSpacing/2;
+            var post = new THREE.Mesh(postGeo, postMat);
+            post.position.set(px, 8 + walkwayThick/2 + 1.5, pz);
+            cageGroup.add(post);
+          }
+        }
+
+        for (var cr = 0; cr < rows; cr++) {
+          for (var cc = 0; cc < cols; cc++) {
+            var cx = -offsetX + cageW/2 + cc*(cageW+cageSpacing);
+            var cz = zShift - offsetZ + cageD/2 + cr*(cageD+cageSpacing);
+            // Numeración real: en formato 2xN (Chocolate), Lado Costa (cr=0) son pares (102,104...) y Lado Canal (cr=1) son impares (101,103...)
+            var cageOffset = (rows === 2)
+              ? (cc * 2 + (cr === 0 ? 2 : 1))
+              : (cr * cols + cc + 1);
+            var idStr = (centerCageBase + cageOffset).toString();
 
           // PAJARERA - Dense pyramid wireframe
           var pyY = 8 + walkwayThick/2;
@@ -1986,6 +2118,64 @@
         }
       }
 
+      // LOBERIA - Wireframe envelope around each module (OMITIDA en centros de Agua Dulce / Lagos)
+        if (!cfg.isFreshwater) {
+          var loberiaW = offsetX * 2 + 10;
+          var loberiaD = offsetZ * 2 + 10;
+          var loberiaH = 28;
+
+          var lobGeo = new THREE.BoxGeometry(loberiaW, loberiaH, loberiaD);
+          var lobMesh = new THREE.Mesh(lobGeo, loberiaMat);
+          lobMesh.position.set(0, -6, zShift);
+          cageGroup.add(lobMesh);
+          var lobEdges = new THREE.EdgesGeometry(lobGeo);
+          var lobLines = new THREE.LineSegments(lobEdges, loberiaWireMat);
+          lobLines.position.set(0, -6, zShift);
+          cageGroup.add(lobLines);
+
+          // Lobería subdivision lines
+          var lobPts = [];
+          for (var li = 1; li <= 6; li++) {
+            var lf = li/7;
+            var lvy = 8 - loberiaH*lf;
+            lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, zShift + loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, zShift + loberiaD/2));
+            lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, zShift - loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, zShift - loberiaD/2));
+            lobPts.push(new THREE.Vector3(loberiaW/2, lvy, zShift - loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, zShift + loberiaD/2));
+            lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, zShift - loberiaD/2), new THREE.Vector3(-loberiaW/2, lvy, zShift + loberiaD/2));
+          }
+          for (var lvi = 1; lvi <= 4; lvi++) {
+            var lvf = lvi/5;
+            var lvx = -loberiaW/2 + loberiaW*lvf;
+            lobPts.push(new THREE.Vector3(lvx, 8, zShift + loberiaD/2), new THREE.Vector3(lvx, -20, zShift + loberiaD/2));
+            lobPts.push(new THREE.Vector3(lvx, 8, zShift - loberiaD/2), new THREE.Vector3(lvx, -20, zShift - loberiaD/2));
+          }
+          for (var lhi = 1; lhi <= 2; lhi++) {
+            var lhf = lhi/3;
+            var lhz = zShift - loberiaD/2 + loberiaD*lhf;
+            lobPts.push(new THREE.Vector3(loberiaW/2, 8, lhz), new THREE.Vector3(loberiaW/2, -20, lhz));
+            lobPts.push(new THREE.Vector3(-loberiaW/2, 8, lhz), new THREE.Vector3(-loberiaW/2, -20, lhz));
+          }
+          var lobSubGeo = new THREE.BufferGeometry().setFromPoints(lobPts);
+          cageGroup.add(new THREE.LineSegments(lobSubGeo, loberiaWireMat));
+
+          // Red weights around lobería bottom
+          for (var lwx = -loberiaW/2; lwx <= loberiaW/2; lwx += 4) {
+            var w1 = new THREE.Mesh(weightGeo, weightMat); w1.position.set(lwx, -20, zShift - loberiaD/2); cageGroup.add(w1);
+            var w2 = new THREE.Mesh(weightGeo, weightMat); w2.position.set(lwx, -20, zShift + loberiaD/2); cageGroup.add(w2);
+            w1.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+            w2.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+            interactiveStructureMeshes.push(w1, w2);
+          }
+          for (var lwz = -loberiaD/2 + 4; lwz < loberiaD/2; lwz += 4) {
+            var w3 = new THREE.Mesh(weightGeo, weightMat); w3.position.set(-loberiaW/2, -20, zShift + lwz); cageGroup.add(w3);
+            var w4 = new THREE.Mesh(weightGeo, weightMat); w4.position.set(loberiaW/2, -20, zShift + lwz); cageGroup.add(w4);
+            w3.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+            w4.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
+            interactiveStructureMeshes.push(w3, w4);
+          }
+        }
+      } // end moduleBases loop
+
       // Add visible glowing junction points for all net termination nodes across all cages
       if (netNodesPoints && cageGroup) cageGroup.remove(netNodesPoints);
       netNodesPoints = createNetNodesPoints(allNetNodes);
@@ -1995,63 +2185,6 @@
       if (netNodeSnapper && cageGroup) cageGroup.remove(netNodeSnapper);
       netNodeSnapper = createSnapperReticle();
       cageGroup.add(netNodeSnapper);
-
-      // LOBERIA - Wireframe envelope around entire module (OMITIDA en centros de Agua Dulce / Lagos)
-      if (!cfg.isFreshwater) {
-        var loberiaW = offsetX * 2 + 10;
-        var loberiaD = offsetZ * 2 + 10;
-        var loberiaH = 28;
-
-        var lobGeo = new THREE.BoxGeometry(loberiaW, loberiaH, loberiaD);
-        var lobMesh = new THREE.Mesh(lobGeo, loberiaMat);
-        lobMesh.position.set(0, -6, 0);
-        cageGroup.add(lobMesh);
-        var lobEdges = new THREE.EdgesGeometry(lobGeo);
-        var lobLines = new THREE.LineSegments(lobEdges, loberiaWireMat);
-        lobLines.position.set(0, -6, 0);
-        cageGroup.add(lobLines);
-
-        // Lobería subdivision lines
-        var lobPts = [];
-        for (var li = 1; li <= 6; li++) {
-          var lf = li/7;
-          var lvy = 8 - loberiaH*lf;
-          lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, loberiaD/2));
-          lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, -loberiaD/2));
-          lobPts.push(new THREE.Vector3(loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(loberiaW/2, lvy, loberiaD/2));
-          lobPts.push(new THREE.Vector3(-loberiaW/2, lvy, -loberiaD/2), new THREE.Vector3(-loberiaW/2, lvy, loberiaD/2));
-        }
-        for (var lvi = 1; lvi <= 4; lvi++) {
-          var lvf = lvi/5;
-          var lvx = -loberiaW/2 + loberiaW*lvf;
-          lobPts.push(new THREE.Vector3(lvx, 8, loberiaD/2), new THREE.Vector3(lvx, -20, loberiaD/2));
-          lobPts.push(new THREE.Vector3(lvx, 8, -loberiaD/2), new THREE.Vector3(lvx, -20, -loberiaD/2));
-        }
-        for (var lhi = 1; lhi <= 2; lhi++) {
-          var lhf = lhi/3;
-          var lhz = -loberiaD/2 + loberiaD*lhf;
-          lobPts.push(new THREE.Vector3(loberiaW/2, 8, lhz), new THREE.Vector3(loberiaW/2, -20, lhz));
-          lobPts.push(new THREE.Vector3(-loberiaW/2, 8, lhz), new THREE.Vector3(-loberiaW/2, -20, lhz));
-        }
-        var lobSubGeo = new THREE.BufferGeometry().setFromPoints(lobPts);
-        cageGroup.add(new THREE.LineSegments(lobSubGeo, loberiaWireMat));
-
-        // Red weights around lobería bottom
-        for (var lwx = -loberiaW/2; lwx <= loberiaW/2; lwx += 4) {
-          var w1 = new THREE.Mesh(weightGeo, weightMat); w1.position.set(lwx, -20, -loberiaD/2); cageGroup.add(w1);
-          var w2 = new THREE.Mesh(weightGeo, weightMat); w2.position.set(lwx, -20, loberiaD/2); cageGroup.add(w2);
-          w1.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-          w2.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-          interactiveStructureMeshes.push(w1, w2);
-        }
-        for (var lwz = -loberiaD/2 + 4; lwz < loberiaD/2; lwz += 4) {
-          var w3 = new THREE.Mesh(weightGeo, weightMat); w3.position.set(-loberiaW/2, -20, lwz); cageGroup.add(w3);
-          var w4 = new THREE.Mesh(weightGeo, weightMat); w4.position.set(loberiaW/2, -20, lwz); cageGroup.add(w4);
-          w3.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-          w4.userData = { type: 'lobera', name: 'Lastre Red Lobera', red: 'Red Lobera Envolvente (HDPE 90mm)' };
-          interactiveStructureMeshes.push(w3, w4);
-        }
-      }
 
       scene.add(cageGroup);
     }
@@ -2064,6 +2197,10 @@
       var rows = cfg.rows, cols = cfg.cols, cageW = cfg.cageW, cageD = cfg.cageD, cageSpacing = cfg.cageSpacing;
       var offsetX = (cols * cageW + (cols-1)*cageSpacing) / 2;
       var offsetZ = (rows * cageD + (rows-1)*cageSpacing) / 2;
+      var moduleZOffsets = (cfg.moduleZOffsets && cfg.moduleZOffsets.length) ? cfg.moduleZOffsets : [0];
+      var outerMinZ = Math.min.apply(null, moduleZOffsets) - offsetZ;
+      var outerMaxZ = Math.max.apply(null, moduleZOffsets) + offsetZ;
+      var outerHalfZ = Math.max(Math.abs(outerMinZ), Math.abs(outerMaxZ));
 
       var poleMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
       var coneMat = new THREE.MeshStandardMaterial({ color: 0xd97706 });
@@ -2089,24 +2226,23 @@
       var anchorGeo = new THREE.BoxGeometry(5, 5, 5);
       var anchorEdgesGeo = new THREE.EdgesGeometry(anchorGeo);
 
-      // Pole positions: along long sides and short sides
+      // Pole positions: along outer north/south sides and left/right of each module
       var polePositions = [];
       var poleDist = 28;
       for (var pc = 0; pc <= cols; pc++) {
         var ppx = -offsetX + pc * (cageW + cageSpacing);
         if (pc > 0 && pc < cols) ppx -= cageSpacing/2;
-        polePositions.push(new THREE.Vector3(ppx, 0, -offsetZ - poleDist));
-        polePositions.push(new THREE.Vector3(ppx, 0, offsetZ + poleDist));
+        polePositions.push(new THREE.Vector3(ppx, 0, outerMinZ - poleDist));
+        polePositions.push(new THREE.Vector3(ppx, 0, outerMaxZ + poleDist));
       }
-      // Poles on the left and right sides (center)
-      polePositions.push(new THREE.Vector3(-offsetX - poleDist, 0, 0));
-      polePositions.push(new THREE.Vector3(offsetX + poleDist, 0, 0));
-      
-      // Poles extending left/right from the 4 corners
-      polePositions.push(new THREE.Vector3(-offsetX - poleDist, 0, -offsetZ));
-      polePositions.push(new THREE.Vector3(-offsetX - poleDist, 0, offsetZ));
-      polePositions.push(new THREE.Vector3(offsetX + poleDist, 0, -offsetZ));
-      polePositions.push(new THREE.Vector3(offsetX + poleDist, 0, offsetZ));
+      moduleZOffsets.forEach(function(zShift) {
+        polePositions.push(new THREE.Vector3(-offsetX - poleDist, 0, zShift));
+        polePositions.push(new THREE.Vector3(offsetX + poleDist, 0, zShift));
+        polePositions.push(new THREE.Vector3(-offsetX - poleDist, 0, zShift - offsetZ));
+        polePositions.push(new THREE.Vector3(-offsetX - poleDist, 0, zShift + offsetZ));
+        polePositions.push(new THREE.Vector3(offsetX + poleDist, 0, zShift - offsetZ));
+        polePositions.push(new THREE.Vector3(offsetX + poleDist, 0, zShift + offsetZ));
+      });
 
       // Anchor blocks on seabed
       var anchorPositions = [];
@@ -2114,18 +2250,17 @@
       for (var ac = 0; ac <= cols; ac++) {
         var aax = -offsetX + ac * (cageW + cageSpacing);
         if (ac > 0 && ac < cols) aax -= cageSpacing/2;
-        anchorPositions.push(new THREE.Vector3(aax, gridY, -offsetZ - anchorDist));
-        anchorPositions.push(new THREE.Vector3(aax, gridY, offsetZ + anchorDist));
+        anchorPositions.push(new THREE.Vector3(aax, gridY, outerMinZ - anchorDist));
+        anchorPositions.push(new THREE.Vector3(aax, gridY, outerMaxZ + anchorDist));
       }
-      // Anchors on the left and right sides (center)
-      anchorPositions.push(new THREE.Vector3(-offsetX - anchorDist, gridY, 0));
-      anchorPositions.push(new THREE.Vector3(offsetX + anchorDist, gridY, 0));
-      
-      // Anchors extending left/right from the 4 corners
-      anchorPositions.push(new THREE.Vector3(-offsetX - anchorDist, gridY, -offsetZ));
-      anchorPositions.push(new THREE.Vector3(-offsetX - anchorDist, gridY, offsetZ));
-      anchorPositions.push(new THREE.Vector3(offsetX + anchorDist, gridY, -offsetZ));
-      anchorPositions.push(new THREE.Vector3(offsetX + anchorDist, gridY, offsetZ));
+      moduleZOffsets.forEach(function(zShift) {
+        anchorPositions.push(new THREE.Vector3(-offsetX - anchorDist, gridY, zShift));
+        anchorPositions.push(new THREE.Vector3(offsetX + anchorDist, gridY, zShift));
+        anchorPositions.push(new THREE.Vector3(-offsetX - anchorDist, gridY, zShift - offsetZ));
+        anchorPositions.push(new THREE.Vector3(-offsetX - anchorDist, gridY, zShift + offsetZ));
+        anchorPositions.push(new THREE.Vector3(offsetX + anchorDist, gridY, zShift - offsetZ));
+        anchorPositions.push(new THREE.Vector3(offsetX + anchorDist, gridY, zShift + offsetZ));
+      });
 
       // Render anchors
       anchorPositions.forEach(function(apos) {
@@ -2179,9 +2314,15 @@
         pg.position.copy(ppos);
         mooringGroup.add(pg);
 
-        // Cables
+        // Cables anchored to the closest module walkway edge
         var clX = Math.max(-offsetX, Math.min(offsetX, ppos.x));
-        var clZ = Math.max(-offsetZ, Math.min(offsetZ, ppos.z));
+        var bestModZ = moduleZOffsets[0] || 0;
+        var bestDistZ = Infinity;
+        for (var mz = 0; mz < moduleZOffsets.length; mz++) {
+          var dZ = Math.abs(ppos.z - moduleZOffsets[mz]);
+          if (dZ < bestDistZ) { bestDistZ = dZ; bestModZ = moduleZOffsets[mz]; }
+        }
+        var clZ = Math.max(bestModZ - offsetZ, Math.min(bestModZ + offsetZ, ppos.z));
         var wkPt = new THREE.Vector3(clX, 8, clZ);
         var pTop = new THREE.Vector3(ppos.x, 8, ppos.z);
         var pBtm = new THREE.Vector3(ppos.x, -22, ppos.z);
@@ -2237,9 +2378,9 @@
         };
       });
 
-      // Seabed grid lines (scaled proportionally if wide grid such as 2x10)
+      // Seabed grid lines (scaled proportionally for wide or multi-module centers)
       var seaHalfX = Math.max(140, Math.ceil((offsetX + 95) / 20) * 20);
-      var seaHalfZ = Math.max(110, Math.ceil((offsetZ + 95) / 20) * 20);
+      var seaHalfZ = Math.max(110, Math.ceil((outerHalfZ + 95) / 20) * 20);
       var seaLineMat = new THREE.LineBasicMaterial({ color: 0x333333, transparent: true, opacity: 0.3 });
       for (var sgx = -seaHalfX; sgx <= seaHalfX; sgx += 20) {
         mooringGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sgx, gridY, -seaHalfZ), new THREE.Vector3(sgx, gridY, seaHalfZ)]), seaLineMat));
@@ -3808,21 +3949,30 @@ Responde la pregunta del operador de manera técnica, ultra-directa y concisa (m
       if (!select) return;
 
       const cfg = activeCenterConfig || getCenterInstallationConfig();
-      const centerCageBase = cfg.cageBase;
-      const totalCages = cfg.totalCages || 14;
+      const moduleBases = (cfg.moduleBases && cfg.moduleBases.length) ? cfg.moduleBases : [cfg.cageBase || 100];
+      const moduleLabels = (cfg.moduleLabels && cfg.moduleLabels.length) ? cfg.moduleLabels : moduleBases.map(b => `Módulo ${b}`);
+      const cagesPerModule = cfg.cagesPerModule || (cfg.rows * cfg.cols) || 14;
 
       select.innerHTML = '';
-      for (let i = 1; i <= totalCages; i++) {
-        const cageNum = (centerCageBase + i).toString();
-        const opt = document.createElement('option');
-        opt.value = cageNum;
-        opt.innerText = `Módulo / Jaula ${cageNum}`;
-        opt.style.background = '#0b1329';
-        if (selectedCageId && String(selectedCageId) === cageNum) {
-          opt.selected = true;
+      moduleBases.forEach((base, idx) => {
+        const container = moduleBases.length > 1 ? document.createElement('optgroup') : select;
+        if (moduleBases.length > 1) {
+          container.label = moduleLabels[idx] || `Módulo ${base}`;
+          container.style.background = '#0b1329';
+          select.appendChild(container);
         }
-        select.appendChild(opt);
-      }
+        for (let i = 1; i <= cagesPerModule; i++) {
+          const cageNum = (base + i).toString();
+          const opt = document.createElement('option');
+          opt.value = cageNum;
+          opt.innerText = `Módulo / Jaula ${cageNum}`;
+          opt.style.background = '#0b1329';
+          if (selectedCageId && String(selectedCageId) === cageNum) {
+            opt.selected = true;
+          }
+          container.appendChild(opt);
+        }
+      });
       if (!selectedCageId && select.options.length > 0) {
         select.selectedIndex = 0;
       }

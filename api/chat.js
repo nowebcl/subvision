@@ -59,7 +59,8 @@ async function buildLivePocketBaseContext(centerId, userEmail = '', userRole = '
         ubicacion: c.location || 'Sin registrar',
         aguaDulce: c.isFreshwater,
         formato: c.gridFormat || 'Sin registrar',
-        totalJaulas: (c.cages || []).length,
+        modulos: Array.isArray(c.modulesList) ? c.modulesList : [],
+        totalJaulas: (c.cages || []).length || ((Array.isArray(c.modulesList) && c.modulesList.length > 1) ? c.modulesList.length * 14 : 14),
         totalEstructuras: (c.structures || []).length,
         totalLineasFondeo: (c.mooringLines || []).length,
         estructuras: (c.structures || []).map(s => ({
